@@ -1,5 +1,6 @@
 package com.aquarium.co2tracker.ui.dialogs
 
+import android.os.SystemClock
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -30,6 +31,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import com.aquarium.co2tracker.domain.Co2DisplayFormat
+import com.aquarium.co2tracker.domain.Co2InputValidator
 import com.aquarium.co2tracker.domain.Co2PhysicsEngine
 import com.aquarium.co2tracker.domain.CylinderProjection
 import com.aquarium.co2tracker.domain.DropCheckerStatus
@@ -54,15 +57,17 @@ fun BpsUpdateDialog(
   onDismiss: () -> Unit,
   onConfirm: (Double, DropCheckerStatus?) -> Unit
 ) {
-  var bpsText by remember { mutableStateOf(String.format(Locale.US, "%.1f", projection.currentBps)) }
+  var bpsText by remember {
+    mutableStateOf(Co2DisplayFormat.formatEditableDecimal(projection.currentBps))
+  }
   var inputMode by remember { mutableStateOf(BpsInputMode.MANUAL) }
   var tapTimestamps by remember { mutableStateOf<List<Long>>(emptyList()) }
   var selectedDropChecker by remember { mutableStateOf<DropCheckerStatus?>(null) }
   var pacePulseOn by remember { mutableStateOf(false) }
 
   val haptic = LocalHapticFeedback.current
-  val parsedBps = Co2PhysicsEngine.parseDecimalInput(bpsText)
-  val currentBps = parsedBps?.coerceAtLeast(0.0) ?: projection.currentBps
+  val validation = Co2InputValidator.validateBpsInput(bpsText)
+  val currentBps = validation.bps?.takeIf { validation.isValid } ?: projection.currentBps
   val tapResult = remember(tapTimestamps) {
     Co2PhysicsEngine.calculateBpsFromTapTimestamps(tapTimestamps)
   }
@@ -73,12 +78,12 @@ fun BpsUpdateDialog(
       newBps = currentBps
     )
   }
-  val isValid = parsedBps != null && parsedBps >= 0.0
+  val isValid = validation.isValid
   val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
 
   // Visual + tactile pace guide metronome at the exact selected BPS
-  LaunchedEffect(inputMode, currentBps) {
-    if (inputMode == BpsInputMode.PACE_GUIDE && currentBps >= 0.2) {
+  LaunchedEffect(inputMode, currentBps, isValid) {
+    if (inputMode == BpsInputMode.PACE_GUIDE && isValid && currentBps >= 0.2) {
       val periodMs = (1000.0 / currentBps.coerceIn(0.2, 8.0)).toLong().coerceIn(125L, 5000L)
       while (true) {
         pacePulseOn = true
@@ -94,7 +99,7 @@ fun BpsUpdateDialog(
 
   AquaModalSheet(
     title = "Tune Bubble Rate",
-    subtitle = "Currently ${projection.currentBps} BPS. Gas consumed up to this minute is banked automatically.",
+    subtitle = "Currently ${Co2DisplayFormat.formatBps(projection.currentBps)} BPS. Gas consumed up to this minute is banked automatically.",
     iconType = AquaIconType.BUBBLE_VALVE,
     accentColor = PearlEmerald,
     onDismiss = onDismiss
@@ -134,7 +139,7 @@ fun BpsUpdateDialog(
               FilledTonalButton(
                 onClick = {
                   val cur = Co2PhysicsEngine.parseDecimalInput(bpsText) ?: projection.currentBps
-                  val next = (cur + delta).coerceAtLeast(0.0)
+                  val next = (cur + delta).coerceIn(0.0, Co2InputValidator.MAX_BPS)
                   bpsText = String.format(Locale.US, "%.1f", next)
                 },
                 modifier = Modifier.weight(1f),
@@ -156,10 +161,18 @@ fun BpsUpdateDialog(
             label = { Text("Bubbles Per Second (BPS)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
+            isError = bpsText.isNotBlank() && !isValid,
             shape = RoundedCornerShape(Radius.md),
             modifier = Modifier.fillMaxWidth(),
             colors = aquaTextFieldColors(PearlEmerald)
           )
+          if (bpsText.isNotBlank() && validation.errorMessage != null) {
+            Text(
+              text = validation.errorMessage,
+              style = AquaTextStyles.caption,
+              color = DropCheckerCoral
+            )
+          }
         }
 
         BpsInputMode.TAP_MEASURE -> {
@@ -184,11 +197,11 @@ fun BpsUpdateDialog(
               )
               .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                val now = System.currentTimeMillis()
+                val now = SystemClock.elapsedRealtime()
                 val updated = (tapTimestamps + now).takeLast(14)
                 tapTimestamps = updated
                 Co2PhysicsEngine.calculateBpsFromTapTimestamps(updated)?.let { measured ->
-                  bpsText = String.format(Locale.US, "%.1f", measured.bps)
+                  bpsText = Co2DisplayFormat.formatBps(measured.bps)
                 }
               }
               .padding(vertical = Spacing.xl, horizontal = Spacing.normal),
@@ -206,7 +219,7 @@ fun BpsUpdateDialog(
               )
               Spacer(modifier = Modifier.height(Spacing.sm))
               Text(
-                text = if (tapResult != null) String.format(Locale.US, "%.1f BPS", tapResult.bps) else "Tap Here",
+                text = if (tapResult != null) "${Co2DisplayFormat.formatBps(tapResult.bps)} BPS" else "Tap Here",
                 style = AquaTextStyles.displayNumber,
                 color = InkPrimary
               )
@@ -224,7 +237,12 @@ fun BpsUpdateDialog(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.End
             ) {
-              TextButton(onClick = { tapTimestamps = emptyList() }) {
+              TextButton(
+                onClick = {
+                  tapTimestamps = emptyList()
+                  bpsText = Co2DisplayFormat.formatEditableDecimal(projection.currentBps)
+                }
+              ) {
                 Text("Reset Taps", color = InkSecondary, style = AquaTextStyles.caption)
               }
             }
@@ -249,15 +267,19 @@ fun BpsUpdateDialog(
               )
               Spacer(modifier = Modifier.height(Spacing.sm))
               Text(
-                text = String.format(Locale.US, "%.1f BPS Target", currentBps),
+                text = "${Co2DisplayFormat.formatBps(currentBps)} BPS Target",
                 style = AquaTextStyles.displayNumber,
                 color = if (pacePulseOn) PearlEmerald else InkPrimary
               )
               Spacer(modifier = Modifier.height(Spacing.xxs))
               Text(
-                text = "Turn your needle valve until real bubbles match the pulse beat",
+                text = when {
+                  currentBps < 0.2 -> "Raise above 0.2 BPS to start pulse beat"
+                  currentBps > 8.0 -> "Visual pulse caps at 8.0 BPS"
+                  else -> "Turn your needle valve until real bubbles match the pulse beat"
+                },
                 style = AquaTextStyles.caption,
-                color = InkSecondary
+                color = if (currentBps < 0.2 || currentBps > 8.0) DropCheckerAmber else InkSecondary
               )
               Spacer(modifier = Modifier.height(Spacing.md))
               Row(
@@ -269,7 +291,7 @@ fun BpsUpdateDialog(
                   FilledTonalButton(
                     onClick = {
                       val cur = Co2PhysicsEngine.parseDecimalInput(bpsText) ?: projection.currentBps
-                      val next = (cur + delta).coerceAtLeast(0.2)
+                      val next = (cur + delta).coerceIn(0.2, Co2InputValidator.MAX_BPS)
                       bpsText = String.format(Locale.US, "%.1f", next)
                     },
                     modifier = Modifier.weight(1f),
@@ -308,39 +330,64 @@ fun BpsUpdateDialog(
               style = AquaTextStyles.monoMicro,
               color = InkTertiary
             )
-            Text(
-              text = String.format(Locale.US, "%.2f g / day", whatIf.newDailyBurnGrams),
-              style = AquaTextStyles.monoLarge,
-              color = PearlEmerald
-            )
-            if (currentBps > 0.0 && !projection.isBelowDangerThreshold) {
-              val deltaDays = whatIf.cutoffDeltaDays.roundToInt()
-              val deltaTag = when {
-                abs(deltaDays) == 0 -> "no change"
-                deltaDays > 0 -> "+${deltaDays}d longer"
-                else -> "${deltaDays}d earlier"
+            if (!isValid) {
+              Text(
+                text = "Enter a valid bubble rate (0–50 BPS) to preview.",
+                style = AquaTextStyles.caption,
+                color = DropCheckerCoral
+              )
+            } else {
+              Text(
+                text = String.format(Locale.US, "%.2f g / day", whatIf.newDailyBurnGrams),
+                style = AquaTextStyles.monoLarge,
+                color = PearlEmerald
+              )
+              if (currentBps > 0.0 && !projection.isBelowDangerThreshold) {
+                val hasDeltaBaseline = projection.hasActiveBurn || (projection.isPaused && projection.currentBps > 0.0)
+                val deltaDays = whatIf.cutoffDeltaDays.roundToInt()
+                val deltaTag = when {
+                  abs(deltaDays) == 0 -> "no change"
+                  deltaDays > 0 -> "+${deltaDays}d longer"
+                  else -> "${deltaDays}d earlier"
+                }
+                val deltaColor = when {
+                  !hasDeltaBaseline -> InkPrimary
+                  deltaDays < 0 -> DropCheckerAmber
+                  deltaDays > 0 -> DropCheckerOptimal
+                  else -> InkSecondary
+                }
+                Text(
+                  text = if (hasDeltaBaseline) {
+                    "Cutoff: ${dateFormatter.format(Date(whatIf.newCutoffMillis))} ($deltaTag)"
+                  } else {
+                    "Cutoff: ${dateFormatter.format(Date(whatIf.newCutoffMillis))}"
+                  },
+                  style = AquaTextStyles.caption,
+                  color = deltaColor
+                )
+                Text(
+                  text = "Empty (0g): ${dateFormatter.format(Date(whatIf.newEmptyMillis))}",
+                  style = AquaTextStyles.caption,
+                  color = InkSecondary
+                )
+              } else if (currentBps > 0.0 && projection.isBelowDangerThreshold && !projection.isEmpty) {
+                Text(
+                  text = "Cutoff: Already below safety floor",
+                  style = AquaTextStyles.caption,
+                  color = DropCheckerCoral
+                )
+                Text(
+                  text = "Empty (0g): ${dateFormatter.format(Date(whatIf.newEmptyMillis))}",
+                  style = AquaTextStyles.caption,
+                  color = InkSecondary
+                )
+              } else if (currentBps == 0.0) {
+                Text(
+                  text = "Sets tracking to paused (0 BPS)",
+                  style = AquaTextStyles.caption,
+                  color = StarphireCyan
+                )
               }
-              val deltaColor = when {
-                deltaDays < 0 -> DropCheckerAmber
-                deltaDays > 0 -> DropCheckerOptimal
-                else -> InkSecondary
-              }
-              Text(
-                text = "Cutoff: ${dateFormatter.format(Date(whatIf.newCutoffMillis))} ($deltaTag)",
-                style = AquaTextStyles.caption,
-                color = deltaColor
-              )
-              Text(
-                text = "Empty (0g): ${dateFormatter.format(Date(whatIf.newEmptyMillis))}",
-                style = AquaTextStyles.caption,
-                color = InkSecondary
-              )
-            } else if (currentBps == 0.0) {
-              Text(
-                text = "Sets tracking to paused (0 BPS)",
-                style = AquaTextStyles.caption,
-                color = StarphireCyan
-              )
             }
           }
         }
@@ -395,8 +442,8 @@ fun BpsUpdateDialog(
 
       Button(
         onClick = {
-          val v = Co2PhysicsEngine.parseDecimalInput(bpsText)
-          if (v != null && v >= 0.0) onConfirm(v, selectedDropChecker)
+          val v = validation.bps
+          if (isValid && v != null) onConfirm(v, selectedDropChecker)
         },
         enabled = isValid,
         modifier = Modifier.weight(1.4f),

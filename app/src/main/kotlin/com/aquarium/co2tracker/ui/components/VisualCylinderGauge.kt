@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import com.aquarium.co2tracker.domain.BottleStatus
+import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.CylinderProjection
 import com.aquarium.co2tracker.ui.theme.*
 import java.text.SimpleDateFormat
@@ -76,11 +77,11 @@ fun VisualCylinderGauge(
     label = "vesselFillLevel"
   )
 
-  val isDosingNow = projection.hasActiveBurn && isSolenoidActiveAtMinute(
+  val isDosingNow = projection.hasActiveBurn && !projection.isEmpty && isSolenoidActiveAtMinute(
     minuteOfDay = nowMinuteOfDay,
     startMinutes = projection.currentStartMinutes,
     endMinutes = projection.currentEndMinutes
-  ) && !projection.isBelowDangerThreshold && !projection.isEmpty
+  )
 
   // Pace bubble cycle smoothly by live BPS (higher BPS = brisker pearling stream)
   val bpsFactor = projection.currentBps.coerceIn(0.3, 5.0)
@@ -295,7 +296,11 @@ fun VisualCylinderGauge(
       }
 
       // 5. Etched Safety Cutoff (EOTD) Horizon Line positioned cleanly above the bottom scale bar
-      val cutoffFraction = (projection.config.dangerThresholdPercent / 100.0).toFloat().coerceIn(0.05f, 0.45f)
+      val cutoffFraction = if (projection.config.dangerThresholdPercent <= 0.0) {
+        0.0f
+      } else {
+        (projection.config.dangerThresholdPercent / 100.0).toFloat().coerceIn(0.05f, 0.95f)
+      }
       val cutoffY = tankBottomY - (tankSpan * cutoffFraction)
       drawLine(
         color = DropCheckerCoral.copy(alpha = 0.55f),
@@ -371,15 +376,22 @@ fun VisualCylinderGauge(
             text = when {
               projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Full spare ready • tap fleet to swap in"
               projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> "Marked empty • awaiting refill"
+              projection.isEmpty -> "Empty • weigh canister now"
               projection.isPaused && pauseTimeStr != null ->
                 String.format(Locale.US, "Paused since %s • %.1fh missed", pauseTimeStr, projection.pausedMissedSolenoidHours)
               !projection.hasActiveBurn -> "Paused • 0 BPS"
-              projection.isEmpty -> "Empty • weigh canister now"
-              isDosingNow -> "Active • ${projection.currentBps} BPS"
+              projection.isBelowDangerThreshold && isDosingNow ->
+                "Below cutoff • dosing ${Co2DisplayFormat.formatBps(projection.currentBps)} BPS"
+              projection.isBelowDangerThreshold -> "Below cutoff • refill now"
+              isDosingNow -> "Active • ${Co2DisplayFormat.formatBps(projection.currentBps)} BPS"
               else -> "Standby • ON ${formatMinuteOfDay(projection.currentStartMinutes)}"
             },
             style = AquaTextStyles.caption,
-            color = if (projection.isPaused) DropCheckerAmber else InkSecondary
+            color = when {
+              projection.isPaused -> DropCheckerAmber
+              projection.isBelowDangerThreshold || projection.isEmpty -> DropCheckerCoral
+              else -> InkSecondary
+            }
           )
         }
 
@@ -391,18 +403,20 @@ fun VisualCylinderGauge(
         ) {
           AquaStatusPill(
             label = when {
+              projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> "EMPTY"
               projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "SPARE"
-              projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> "REFILL"
               projection.isPaused -> "PAUSED"
               !projection.hasActiveBurn -> "0 BPS"
+              projection.isBelowDangerThreshold -> "CUTOFF"
               isDosingNow -> "DOSING"
               else -> "STANDBY"
             },
             accentColor = when {
+              projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> DropCheckerCoral
               projection.config.bottleStatus == BottleStatus.SPARE_FULL -> StarphireCyan
-              projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> DropCheckerCoral
               projection.isPaused -> DropCheckerAmber
               !projection.hasActiveBurn -> DropCheckerAqua
+              projection.isBelowDangerThreshold -> DropCheckerCoral
               isDosingNow -> PearlEmerald
               else -> StarphireCyan
             }
@@ -437,10 +451,7 @@ fun VisualCylinderGauge(
           verticalAlignment = Alignment.Bottom,
           horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
         ) {
-          val percentDisplay = when {
-            projection.remainingCo2Grams > 0.5 && projection.remainingTotalPercent < 1.0 -> "<1"
-            else -> "${projection.remainingTotalPercent.roundToInt()}"
-          }
+          val percentDisplay = Co2DisplayFormat.formatRemainingPercent(projection)
           Text(
             text = percentDisplay,
             style = AquaTextStyles.heroPercent,
@@ -520,7 +531,11 @@ fun VisualCylinderGauge(
               .background(StarphireRimSubtle)
           )
           HeroFootMetric(
-            label = "TARE BASE",
+            label = if (projection.config.includeRegulatorWeight && projection.config.regulatorWeightGrams > 0.0) {
+              "TARE + REG"
+            } else {
+              "EMPTY TARE"
+            },
             value = String.format(Locale.US, "%,dg", projection.config.effectiveTareWeightGrams.roundToInt()),
             valueColor = InkSecondary
           )
@@ -532,7 +547,7 @@ fun VisualCylinderGauge(
           )
           HeroFootMetric(
             label = "EOTD FLOOR",
-            value = String.format(Locale.US, "%,dg", projection.config.dangerThresholdGrams.toInt()),
+            value = String.format(Locale.US, "%,dg", projection.config.dangerThresholdGrams.roundToInt()),
             valueColor = if (projection.isBelowDangerThreshold) DropCheckerCoral else DropCheckerAmber
           )
         }

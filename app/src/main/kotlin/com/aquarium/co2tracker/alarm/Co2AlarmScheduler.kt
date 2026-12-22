@@ -1,14 +1,17 @@
 package com.aquarium.co2tracker.alarm
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -34,6 +37,7 @@ object Co2AlarmScheduler {
   const val NOTIFICATION_ID_PAUSED = 4204
 
   private const val PREFS_NAME = "co2_alert_delivery_state"
+  private val alarmLock = Any()
 
   fun enqueueDailyWatchdogWork(context: Context) {
     val watchdogRequest = PeriodicWorkRequestBuilder<Co2DailyWatchdogWorker>(
@@ -77,6 +81,48 @@ object Co2AlarmScheduler {
     return NotificationManagerCompat.from(context).areNotificationsEnabled()
   }
 
+  fun isAlertChannelMuted(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+    createNotificationChannel(context)
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    val channel = manager.getNotificationChannel(CHANNEL_ID) ?: return false
+    return channel.importance == NotificationManager.IMPORTANCE_NONE
+  }
+
+  fun canDeliverNotifications(context: Context): Boolean {
+    if (!areNotificationsEnabled(context)) return false
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val granted = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS
+      ) == PackageManager.PERMISSION_GRANTED
+      if (!granted) return false
+    }
+    return !isAlertChannelMuted(context)
+  }
+
+  fun notificationIdFor(stage: AlertStage, cylinderId: Long): Int {
+    val cylinderOffset = ((cylinderId - 1L).coerceAtLeast(0L) % 20L).toInt() * 10
+    val baseId = when (stage) {
+      AlertStage.CHECK_IN -> NOTIFICATION_ID_CHECK_IN
+      AlertStage.PAUSED_REMINDER -> NOTIFICATION_ID_PAUSED
+      else -> NOTIFICATION_ID_REFILL
+    }
+    return baseId + cylinderOffset
+  }
+
+  fun dismissStageNotification(context: Context, stage: AlertStage, cylinderId: Long) {
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    manager.cancel(notificationIdFor(stage, cylinderId))
+  }
+
+  fun dismissNotificationsForCylinder(context: Context, cylinderId: Long) {
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    manager.cancel(notificationIdFor(AlertStage.REFILL_WARNING, cylinderId))
+    manager.cancel(notificationIdFor(AlertStage.CHECK_IN, cylinderId))
+    manager.cancel(notificationIdFor(AlertStage.PAUSED_REMINDER, cylinderId))
+  }
+
   private fun keyPrefix(cylinderId: Long): String = "c_${cylinderId}_"
 
   private fun loadDeliveryState(context: Context, cylinderId: Long): AlertDeliveryState {
@@ -102,13 +148,13 @@ object Co2AlarmScheduler {
       .putString("${p}last_notified_stage", state.lastNotifiedStage?.name)
       .putLong("${p}last_notified_at_millis", state.lastNotifiedAtMillis)
       .putLong("${p}paused_reminder_for_millis", state.pausedReminderForMillis)
-      .apply()
+      .commit()
   }
 
-  fun clearDeliveryState(context: Context, cylinderId: Long? = null) {
+  fun clearDeliveryState(context: Context, cylinderId: Long? = null) = synchronized(alarmLock) {
     val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     if (cylinderId == null) {
-      prefs.edit().clear().apply()
+      prefs.edit().clear().commit()
     } else {
       val p = keyPrefix(cylinderId)
       prefs.edit()
@@ -117,7 +163,7 @@ object Co2AlarmScheduler {
         .remove("${p}last_notified_stage")
         .remove("${p}last_notified_at_millis")
         .remove("${p}paused_reminder_for_millis")
-        .apply()
+        .commit()
     }
   }
 
@@ -128,13 +174,13 @@ object Co2AlarmScheduler {
     context: Context,
     projections: List<CylinderProjection>,
     nowMillis: Long = System.currentTimeMillis()
-  ) {
+  ) = synchronized(alarmLock) {
     createNotificationChannel(context)
     val active = projections.filter { it.config.bottleStatus == BottleStatus.ACTIVE }
     if (active.isEmpty()) {
       cancelAlarm(context)
       Co2WidgetProvider.updateAllWidgets(context)
-      return
+      return@synchronized
     }
 
     val multiActive = active.size > 1
@@ -153,21 +199,31 @@ object Co2AlarmScheduler {
         rawState = normalizedState,
         nowMillis = nowMillis
       )
+      var delivered = false
       val finalState = if (dueStage != null) {
-        showStageNotification(context, dueStage, projection, includeCylinderName = multiActive)
-        val updated = Co2AlertPolicy.recordNotificationDelivered(
-          projection = projection,
-          rawState = normalizedState,
-          stage = dueStage,
-          deliveredAtMillis = nowMillis
-        )
-        saveDeliveryState(context, cid, updated)
-        updated
+        delivered = showStageNotification(context, dueStage, projection, includeCylinderName = multiActive)
+        if (delivered) {
+          val updated = Co2AlertPolicy.recordNotificationDelivered(
+            projection = projection,
+            rawState = normalizedState,
+            stage = dueStage,
+            deliveredAtMillis = nowMillis
+          )
+          saveDeliveryState(context, cid, updated)
+          updated
+        } else {
+          normalizedState
+        }
       } else {
         normalizedState
       }
 
-      val nextPlan = Co2AlertPolicy.computeNextAlarmPlan(projection, finalState, nowMillis)
+      val nextPlan = Co2AlertPolicy.computeNextAlarmPlan(
+        projection = projection,
+        rawState = finalState,
+        nowMillis = nowMillis,
+        deferDueUntilNextFollowUp = dueStage != null && !delivered
+      )
       if (nextPlan != null) {
         candidatePlans.add(projection to nextPlan)
       }
@@ -179,7 +235,7 @@ object Co2AlarmScheduler {
       scheduleAlarmIntent(context, earliest.first, earliest.second)
     } else {
       cancelPendingAlarmOnly(context)
-      if (active.none { it.hasActiveBurn || it.isPaused || it.isBelowDangerThreshold || it.isEmpty }) {
+      if (active.none { it.hasActiveBurn || (it.isPaused && !it.isEmpty && it.currentBps > 0.0) }) {
         WorkManager.getInstance(context).cancelUniqueWork(Co2DailyWatchdogWorker.WORK_NAME)
       }
     }
@@ -191,13 +247,13 @@ object Co2AlarmScheduler {
     context: Context,
     projections: List<CylinderProjection>,
     nowMillis: Long = System.currentTimeMillis()
-  ) {
+  ) = synchronized(alarmLock) {
     createNotificationChannel(context)
     val active = projections.filter { it.config.bottleStatus == BottleStatus.ACTIVE }
     if (active.isEmpty()) {
       cancelAlarm(context)
       Co2WidgetProvider.updateAllWidgets(context)
-      return
+      return@synchronized
     }
 
     val candidatePlans = mutableListOf<Pair<CylinderProjection, NextAlarmPlan>>()
@@ -220,7 +276,7 @@ object Co2AlarmScheduler {
       scheduleAlarmIntent(context, earliest.first, earliest.second)
     } else {
       cancelPendingAlarmOnly(context)
-      if (active.none { it.hasActiveBurn || it.isPaused || it.isBelowDangerThreshold || it.isEmpty }) {
+      if (active.none { it.hasActiveBurn || (it.isPaused && !it.isEmpty && it.currentBps > 0.0) }) {
         WorkManager.getInstance(context).cancelUniqueWork(Co2DailyWatchdogWorker.WORK_NAME)
       }
     }
@@ -235,11 +291,11 @@ object Co2AlarmScheduler {
     context: Context,
     projection: CylinderProjection?,
     nowMillis: Long = System.currentTimeMillis()
-  ): AlertStage? {
+  ): AlertStage? = synchronized(alarmLock) {
     if (projection == null) {
       cancelAlarm(context)
       Co2WidgetProvider.updateAllWidgets(context)
-      return null
+      return@synchronized null
     }
     createNotificationChannel(context)
     val cid = projection.config.id
@@ -249,15 +305,25 @@ object Co2AlarmScheduler {
       saveDeliveryState(context, cid, normalizedState)
     }
     val dueStage = Co2AlertPolicy.evaluateDueNotification(projection, normalizedState, nowMillis)
+    var delivered = false
     val finalState = if (dueStage != null) {
-      showStageNotification(context, dueStage, projection)
-      val updated = Co2AlertPolicy.recordNotificationDelivered(projection, normalizedState, dueStage, nowMillis)
-      saveDeliveryState(context, cid, updated)
-      updated
+      delivered = showStageNotification(context, dueStage, projection)
+      if (delivered) {
+        val updated = Co2AlertPolicy.recordNotificationDelivered(projection, normalizedState, dueStage, nowMillis)
+        saveDeliveryState(context, cid, updated)
+        updated
+      } else {
+        normalizedState
+      }
     } else {
       normalizedState
     }
-    val plan = Co2AlertPolicy.computeNextAlarmPlan(projection, finalState, nowMillis)
+    val plan = Co2AlertPolicy.computeNextAlarmPlan(
+      projection = projection,
+      rawState = finalState,
+      nowMillis = nowMillis,
+      deferDueUntilNextFollowUp = dueStage != null && !delivered
+    )
     if (plan != null) {
       enqueueDailyWatchdogWork(context)
       scheduleAlarmIntent(context, projection, plan)
@@ -265,7 +331,7 @@ object Co2AlarmScheduler {
       cancelPendingAlarmOnly(context)
     }
     Co2WidgetProvider.updateAllWidgets(context)
-    return dueStage
+    if (delivered) dueStage else null
   }
 
   fun scheduleExactDepletionAlarm(context: Context, projection: CylinderProjection?) {
@@ -341,8 +407,9 @@ object Co2AlarmScheduler {
     WorkManager.getInstance(context).cancelUniqueWork(Co2DailyWatchdogWorker.WORK_NAME)
   }
 
-  fun triggerTestNotification(context: Context) {
+  fun triggerTestNotification(context: Context): Boolean {
     createNotificationChannel(context)
+    if (!canDeliverNotifications(context)) return false
 
     val intent = Intent(context, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -372,7 +439,12 @@ object Co2AlarmScheduler {
       .setContentIntent(contentPendingIntent)
 
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    manager.notify(NOTIFICATION_ID_TEST, builder.build())
+    return try {
+      manager.notify(NOTIFICATION_ID_TEST, builder.build())
+      true
+    } catch (_: SecurityException) {
+      false
+    }
   }
 
   fun showStageNotification(
@@ -380,8 +452,9 @@ object Co2AlarmScheduler {
     stage: AlertStage,
     projection: CylinderProjection,
     includeCylinderName: Boolean = false
-  ) {
+  ): Boolean {
     createNotificationChannel(context)
+    if (!canDeliverNotifications(context)) return false
 
     val dateFormatter = SimpleDateFormat("EEE, dd MMM yyyy", Locale.getDefault())
     val effectiveCutoffMillis = if (projection.isScaleCalibrated) {
@@ -400,13 +473,7 @@ object Co2AlarmScheduler {
       includeCylinderName = includeCylinderName
     )
 
-    val cylinderOffset = ((projection.config.id - 1L).coerceAtLeast(0L) % 20L).toInt() * 10
-    val baseId = when (stage) {
-      AlertStage.CHECK_IN -> NOTIFICATION_ID_CHECK_IN
-      AlertStage.PAUSED_REMINDER -> NOTIFICATION_ID_PAUSED
-      else -> NOTIFICATION_ID_REFILL
-    }
-    val notificationId = baseId + cylinderOffset
+    val notificationId = notificationIdFor(stage, projection.config.id)
 
     val intent = Intent(context, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -432,7 +499,91 @@ object Co2AlarmScheduler {
       .setContentIntent(contentPendingIntent)
 
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    manager.notify(notificationId, builder.build())
+    return try {
+      manager.notify(notificationId, builder.build())
+      true
+    } catch (_: SecurityException) {
+      false
+    }
+  }
+
+  fun showFallbackNotification(context: Context, intent: Intent) {
+    createNotificationChannel(context)
+    if (!canDeliverNotifications(context)) return
+
+    val stage = intent.getStringExtra("ALERT_STAGE")?.let {
+      runCatching { AlertStage.valueOf(it) }.getOrNull()
+    }
+    val cylinderId = intent.getLongExtra("CYLINDER_ID", 1L)
+
+    when (stage) {
+      AlertStage.PAUSED_REMINDER -> {
+        val notificationId = notificationIdFor(AlertStage.PAUSED_REMINDER, cylinderId)
+        postSimpleReminderNotification(
+          context = context,
+          notificationId = notificationId,
+          title = "CO2 Tracking Is Still Paused",
+          body = "Your CO2 has been paused for over 18 hours. Tap Resume if your solenoid is back on so remaining gas stays accurate."
+        )
+      }
+      AlertStage.CHECK_IN -> {
+        val notificationId = notificationIdFor(AlertStage.CHECK_IN, cylinderId)
+        postSimpleReminderNotification(
+          context = context,
+          notificationId = notificationId,
+          title = "CO2 Check-In: Weigh Canister to Calibrate",
+          body = "Weigh your cylinder on a scale and log a check-in to lock in your real burn rate."
+        )
+      }
+      else -> {
+        if (intent.hasExtra("DEPLETION_MILLIS")) {
+          val remainingGrams = intent.getDoubleExtra("REMAINING_GRAMS", 0.0).coerceAtLeast(0.0)
+          val depletionMillis = intent.getLongExtra("DEPLETION_MILLIS", System.currentTimeMillis())
+          val leadTimeDays = intent.getIntExtra("LEAD_TIME_DAYS", 5)
+          showRefillNotification(
+            context = context,
+            remainingGrams = remainingGrams,
+            depletionMillis = depletionMillis,
+            leadTimeDays = leadTimeDays,
+            isUrgentEmpty = remainingGrams <= 0.5 || depletionMillis <= System.currentTimeMillis()
+          )
+        }
+      }
+    }
+  }
+
+  private fun postSimpleReminderNotification(
+    context: Context,
+    notificationId: Int,
+    title: String,
+    body: String
+  ) {
+    val openIntent = Intent(context, MainActivity::class.java).apply {
+      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    val contentPendingIntent = PendingIntent.getActivity(
+      context,
+      notificationId,
+      openIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+      .setSmallIcon(R.drawable.ic_co2_cylinder)
+      .setContentTitle(title)
+      .setContentText(body)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setCategory(NotificationCompat.CATEGORY_REMINDER)
+      .setVibrate(longArrayOf(0, 350, 150, 350))
+      .setAutoCancel(true)
+      .setContentIntent(contentPendingIntent)
+
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    try {
+      manager.notify(notificationId, builder.build())
+    } catch (_: SecurityException) {
+      // Ignore if permission revoked concurrently
+    }
   }
 
   fun showRefillNotification(
@@ -443,6 +594,7 @@ object Co2AlarmScheduler {
     isUrgentEmpty: Boolean
   ) {
     createNotificationChannel(context)
+    if (!canDeliverNotifications(context)) return
 
     val intent = Intent(context, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -488,6 +640,10 @@ object Co2AlarmScheduler {
       .setContentIntent(contentPendingIntent)
 
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    manager.notify(NOTIFICATION_ID_REFILL, builder.build())
+    try {
+      manager.notify(NOTIFICATION_ID_REFILL, builder.build())
+    } catch (_: SecurityException) {
+      // Ignore if permission revoked concurrently
+    }
   }
 }

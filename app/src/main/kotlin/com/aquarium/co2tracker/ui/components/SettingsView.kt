@@ -58,8 +58,14 @@ fun SettingsView(
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
-  val notificationsEnabled = remember(permissionRefreshTick) {
+  val appNotificationsEnabled = remember(permissionRefreshTick) {
     Co2AlarmScheduler.areNotificationsEnabled(context)
+  }
+  val channelMuted = remember(permissionRefreshTick) {
+    appNotificationsEnabled && Co2AlarmScheduler.isAlertChannelMuted(context)
+  }
+  val notificationsEnabled = remember(permissionRefreshTick) {
+    Co2AlarmScheduler.canDeliverNotifications(context)
   }
   val canExact = remember(permissionRefreshTick) {
     Co2AlarmScheduler.canScheduleExactAlarms(context)
@@ -122,22 +128,40 @@ fun SettingsView(
           modifier = Modifier.fillMaxWidth(),
           contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm)
         ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-          ) {
-            SettingsMetricColumn(
-              label = "TARE",
-              value = String.format(Locale.US, "%,dg", projection.config.tareWeightGrams.roundToInt())
-            )
-            SettingsMetricColumn(
-              label = "FULL GROSS",
-              value = String.format(Locale.US, "%,dg", projection.config.fullGrossWeightGrams.roundToInt())
-            )
-            SettingsMetricColumn(
-              label = "NET CO2",
-              value = String.format(Locale.US, "%,dg", projection.config.initialNetCo2Grams.roundToInt()),
-              accent = PearlEmerald
+          val hasRegulator = projection.config.includeRegulatorWeight && projection.config.regulatorWeightGrams > 0.0
+          Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+              SettingsMetricColumn(
+                label = if (hasRegulator) "TARE + REG" else "TARE (BARE)",
+                value = String.format(Locale.US, "%,dg", projection.config.effectiveTareWeightGrams.roundToInt())
+              )
+              SettingsMetricColumn(
+                label = "FULL GROSS",
+                value = String.format(Locale.US, "%,dg", projection.config.fullGrossWeightGrams.roundToInt())
+              )
+              SettingsMetricColumn(
+                label = "NET CO2",
+                value = String.format(Locale.US, "%,dg", projection.config.initialNetCo2Grams.roundToInt()),
+                accent = PearlEmerald
+              )
+            }
+            Text(
+              text = if (hasRegulator) {
+                String.format(
+                  Locale.US,
+                  "Empty bottle %,dg + regulator %,dg = %,dg empty base • weighed with regulator",
+                  projection.config.tareWeightGrams.roundToInt(),
+                  projection.config.regulatorWeightGrams.roundToInt(),
+                  projection.config.effectiveTareWeightGrams.roundToInt()
+                )
+              } else {
+                "Empty bottle alone (no regulator attached)"
+              },
+              style = AquaTextStyles.caption,
+              color = InkSecondary
             )
           }
         }
@@ -271,11 +295,15 @@ fun SettingsView(
       // Notification Permission Well
       DiagnosticStatusWell(
         title = "Notification Permission",
-        badgeLabel = if (notificationsEnabled) "ALLOWED" else "BLOCKED",
-        description = if (notificationsEnabled) {
-          "Notifications are allowed and ready to alert you."
-        } else {
-          "Android is blocking alerts from this app. Enable notifications so warnings appear."
+        badgeLabel = when {
+          notificationsEnabled -> "ALLOWED"
+          channelMuted -> "MUTED"
+          else -> "BLOCKED"
+        },
+        description = when {
+          notificationsEnabled -> "Notifications are allowed and ready to alert you."
+          channelMuted -> "The CO2 Refill Warning Alerts channel is muted. Turn it back on in Android settings."
+          else -> "Android is blocking alerts from this app. Enable notifications so warnings appear."
         },
         isHealthy = notificationsEnabled
       )
@@ -285,15 +313,29 @@ fun SettingsView(
         OutlinedButton(
           onClick = {
             try {
-              val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+              val intent = if (channelMuted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                  putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                  putExtra(Settings.EXTRA_CHANNEL_ID, Co2AlarmScheduler.CHANNEL_ID)
+                }
+              } else {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                  putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
               }
               context.startActivity(intent)
             } catch (_: Exception) {
-              val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.parse("package:${context.packageName}")
+              try {
+                val appNotifFallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                  putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+                context.startActivity(appNotifFallback)
+              } catch (_: Exception) {
+                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                  data = Uri.parse("package:${context.packageName}")
+                }
+                context.startActivity(fallback)
               }
-              context.startActivity(fallback)
             }
           },
           modifier = Modifier.fillMaxWidth(),
@@ -301,7 +343,10 @@ fun SettingsView(
           colors = ButtonDefaults.outlinedButtonColors(contentColor = DropCheckerAmber),
           border = BorderStroke(StrokeTokens.hairline, DropCheckerAmber.copy(alpha = AlphaTokens.rimMedium))
         ) {
-          Text(text = "Open Notification Settings", style = AquaTextStyles.bodySm)
+          Text(
+            text = if (channelMuted) "Unmute Alert Channel" else "Open Notification Settings",
+            style = AquaTextStyles.bodySm
+          )
         }
       }
 

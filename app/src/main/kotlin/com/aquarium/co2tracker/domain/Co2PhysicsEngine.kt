@@ -67,11 +67,16 @@ object Co2PhysicsEngine {
     val cumulativeActiveHours: Double
   )
 
+  private val PLAIN_DECIMAL_REGEX = Regex("^[+-]?(\\d+([.,]\\d*)?|[.,]\\d+)$")
+
   /**
-   * Locale-safe decimal parser accepting both '.' and ',' separators.
+   * Locale-safe decimal parser accepting both '.' and ',' separators while rejecting
+   * scientific notation, type suffixes, non-finite literals, and malformed strings.
    */
   fun parseDecimalInput(raw: String): Double? {
-    val normalized = raw.trim().replace(',', '.')
+    val trimmed = raw.trim()
+    if (!PLAIN_DECIMAL_REGEX.matches(trimmed)) return null
+    val normalized = trimmed.replace(',', '.')
     return normalized.toDoubleOrNull()?.takeIf { it.isFinite() }
   }
 
@@ -130,8 +135,21 @@ object Co2PhysicsEngine {
     archive: List<RefillArchiveEntry>
   ): Int? {
     if (!currentProjection.isScaleCalibrated || currentProjection.isUsingCarriedCalibration) return null
-    val pastCoeffs = archive.mapNotNull { it.calibratedGramsPerBubble }
-      .filter { it in MIN_CALIBRATED_GRAMS_PER_BUBBLE..MAX_CALIBRATED_GRAMS_PER_BUBBLE }
+    val maxPressureCoeff = calculateTheoreticalGramsPerBubble(
+      workingPressureBar = currentProjection.config.workingPressureBar,
+      atmosphericPressureBar = currentProjection.config.atmosphericPressureBar,
+      fluidType = currentProjection.config.fluidType,
+      backpressureRatio = CONSERVATIVE_FULL_PRESSURE_RATIO
+    )
+    val leakThresholdCoeff = maxPressureCoeff * LEAK_DETECTION_MULTIPLIER
+    val pastCoeffs = archive
+      .filter { it.cylinderId == currentProjection.config.id && it.wasCalibrated }
+      .mapNotNull { it.calibratedGramsPerBubble }
+      .filter {
+        it.isFinite() &&
+          it in MIN_CALIBRATED_GRAMS_PER_BUBBLE..MAX_CALIBRATED_GRAMS_PER_BUBBLE &&
+          it <= leakThresholdCoeff
+      }
     if (pastCoeffs.isEmpty()) return null
 
     val historicalMean = pastCoeffs.average()
@@ -153,9 +171,6 @@ object Co2PhysicsEngine {
   fun calculateAtmosphericPressureKpa(elevationMeters: Double): Double {
     if (!elevationMeters.isFinite()) return 101.3
     val clampedElevation = elevationMeters.coerceIn(-500.0, 6000.0)
-    if (abs(clampedElevation - 1700.0) < 0.5) {
-      return 83.0
-    }
     val kpa = 101.325 * (1.0 - 2.25577e-5 * clampedElevation).pow(5.25588)
     return (Math.round(kpa * 10.0) / 10.0).coerceAtLeast(30.0)
   }
@@ -314,8 +329,12 @@ object Co2PhysicsEngine {
           .atZone(zoneId)
           .toInstant()
           .toEpochMilli()
-        return if (alignedMillis >= minAllowedMillis) {
-          alignedMillis to true
+        if (alignedMillis >= minAllowedMillis) {
+          return alignedMillis to true
+        }
+        val minAllowedDate = Instant.ofEpochMilli(minAllowedMillis).atZone(zoneId).toLocalDate()
+        return if (priorDate == minAllowedDate && minAllowedMillis <= candidateMillis) {
+          minAllowedMillis to true
         } else {
           candidateMillis to false
         }
@@ -391,7 +410,13 @@ object Co2PhysicsEngine {
     val syntheticCheckIn = LedgerEvent(
       id = Long.MAX_VALUE,
       cylinderId = projection.config.id,
-      timestampMillis = max(nowMillis, existingEvents.lastOrNull()?.timestampMillis ?: nowMillis),
+      timestampMillis = max(
+        nowMillis,
+        max(
+          projection.config.setupTimestampMillis,
+          existingEvents.lastOrNull()?.timestampMillis ?: nowMillis
+        )
+      ),
       eventType = LedgerEventType.SCALE_CALIBRATION,
       bps = projection.currentBps,
       solenoidStartMinutes = projection.currentStartMinutes,
@@ -435,7 +460,7 @@ object Co2PhysicsEngine {
     val newDailyBurn = calculateDailyBurnRateGrams(safeBps, projection.activeGramsPerBubble, activeHoursPerDay)
 
     val newCutoffMillis = when {
-      projection.isBelowDangerThreshold || projection.usableRemainingGrams <= 0.0 -> nowMillis
+      projection.isBelowDangerThreshold || projection.isEmpty || projection.usableRemainingGrams <= 0.0 -> nowMillis
       newHourlyBurn <= 1e-6 -> nowMillis + (MAX_PROJECTION_DAYS * MILLIS_PER_DAY).roundToLong()
       else -> projectTimestampAfterActiveHours(
         fromMillis = nowMillis,
@@ -458,14 +483,54 @@ object Co2PhysicsEngine {
       )
     }
 
+    val baseHourlyBurn = calculateHourlyBurnRateGrams(projection.currentBps, projection.activeGramsPerBubble)
+    val hasResumableBaseline = projection.config.bottleStatus == BottleStatus.ACTIVE &&
+      projection.isPaused &&
+      baseHourlyBurn > 1e-6
+
+    val hasFiniteBaseline = projection.hasActiveBurn || hasResumableBaseline
+
+    val baseCutoffMillis = when {
+      projection.hasActiveBurn -> projection.depletionTimestampMillis
+      hasResumableBaseline && (projection.isBelowDangerThreshold || projection.isEmpty || projection.usableRemainingGrams <= 0.0) -> nowMillis
+      hasResumableBaseline -> projectTimestampAfterActiveHours(
+        fromMillis = nowMillis,
+        requiredActiveHours = projection.usableRemainingGrams / baseHourlyBurn,
+        startMinutes = projection.currentStartMinutes,
+        endMinutes = projection.currentEndMinutes,
+        zoneId = zoneId
+      )
+      else -> projection.depletionTimestampMillis
+    }
+
+    val baseEmptyMillis = when {
+      projection.hasActiveBurn -> projection.emptyTimestampMillis
+      hasResumableBaseline && (projection.isEmpty || projection.remainingCo2Grams <= 0.5) -> nowMillis
+      hasResumableBaseline -> projectTimestampAfterActiveHours(
+        fromMillis = nowMillis,
+        requiredActiveHours = projection.remainingCo2Grams / baseHourlyBurn,
+        startMinutes = projection.currentStartMinutes,
+        endMinutes = projection.currentEndMinutes,
+        zoneId = zoneId
+      )
+      else -> projection.emptyTimestampMillis
+    }
+
+    val (cutoffDeltaDays, emptyDeltaDays) = if (hasFiniteBaseline && newHourlyBurn > 1e-6) {
+      ((newCutoffMillis - baseCutoffMillis) / MILLIS_PER_DAY) to
+        ((newEmptyMillis - baseEmptyMillis) / MILLIS_PER_DAY)
+    } else {
+      0.0 to 0.0
+    }
+
     return WhatIfPreview(
       newDailyBurnGrams = newDailyBurn,
-      currentCutoffMillis = projection.depletionTimestampMillis,
+      currentCutoffMillis = baseCutoffMillis,
       newCutoffMillis = newCutoffMillis,
-      cutoffDeltaDays = (newCutoffMillis - projection.depletionTimestampMillis) / MILLIS_PER_DAY,
-      currentEmptyMillis = projection.emptyTimestampMillis,
+      cutoffDeltaDays = cutoffDeltaDays,
+      currentEmptyMillis = baseEmptyMillis,
       newEmptyMillis = newEmptyMillis,
-      emptyDeltaDays = (newEmptyMillis - projection.emptyTimestampMillis) / MILLIS_PER_DAY
+      emptyDeltaDays = emptyDeltaDays
     )
   }
 
@@ -497,27 +562,38 @@ object Co2PhysicsEngine {
     val validCarriedCoeff = config.carriedGramsPerBubble
       ?.takeIf { it.isFinite() && it in MIN_CALIBRATED_GRAMS_PER_BUBBLE..MAX_CALIBRATED_GRAMS_PER_BUBBLE }
 
-    val initialWithSetup = if (sortedEvents.isEmpty() || sortedEvents.first().eventType != LedgerEventType.SETUP) {
-      listOf(
-        LedgerEvent(
-          id = 0L,
-          cylinderId = config.id,
-          timestampMillis = config.setupTimestampMillis,
-          eventType = LedgerEventType.SETUP,
-          bps = config.startingBps,
-          solenoidStartMinutes = config.solenoidStartMinutes,
-          solenoidEndMinutes = config.solenoidEndMinutes,
-          note = "Initial cylinder fill (${config.initialNetCo2Grams.toInt()}g net CO2)"
-        )
-      ) + sortedEvents
-    } else {
-      sortedEvents
+    val latestSetupIdx = sortedEvents.indexOfLast {
+      it.eventType == LedgerEventType.SETUP && it.timestampMillis <= nowMillis
     }
 
-    // Ignore events strictly in the future relative to nowMillis (protects against clock rollback)
-    val initialEvents = initialWithSetup.filterIndexed { index, event ->
-      index == 0 || event.timestampMillis <= nowMillis
+    val initialEvents = if (latestSetupIdx >= 0) {
+      val setupTs = sortedEvents[latestSetupIdx].timestampMillis
+      sortedEvents.drop(latestSetupIdx).filterIndexed { index, event ->
+        index == 0 || (event.timestampMillis >= setupTs && event.timestampMillis <= nowMillis)
+      }
+    } else {
+      val syntheticSetup = LedgerEvent(
+        id = 0L,
+        cylinderId = config.id,
+        timestampMillis = config.setupTimestampMillis,
+        eventType = LedgerEventType.SETUP,
+        bps = config.startingBps,
+        solenoidStartMinutes = config.solenoidStartMinutes,
+        solenoidEndMinutes = config.solenoidEndMinutes,
+        note = "Initial cylinder fill (${config.initialNetCo2Grams.roundToInt()}g net CO2)"
+      )
+      listOf(syntheticSetup) + sortedEvents.filter {
+        it.eventType != LedgerEventType.SETUP &&
+          it.timestampMillis >= config.setupTimestampMillis &&
+          it.timestampMillis <= nowMillis
+      }
     }
+
+    val isBottleIdleStatus = config.bottleStatus != BottleStatus.ACTIVE
+    val rawPausedSince = if (isBottleIdleStatus) null else config.pausedSinceMillis
+    val isLivePaused = rawPausedSince != null
+    val effectivePausedSince = rawPausedSince?.let { min(it, nowMillis) }
+    var pausedMissedSolenoidHours = 0.0
 
     val setupEvent = initialEvents.first()
     var activeCoeff = validCarriedCoeff ?: theoreticalCoeff
@@ -565,27 +641,50 @@ object Co2PhysicsEngine {
       val deltaMillis = (event.timestampMillis - previousTimestampMillis).coerceAtLeast(0L)
       val elapsedHours = deltaMillis / MILLIS_PER_HOUR
 
+      val segmentBurnEndMillis = when {
+        isBottleIdleStatus -> previousTimestampMillis
+        effectivePausedSince != null -> min(event.timestampMillis, effectivePausedSince).coerceAtLeast(previousTimestampMillis)
+        else -> event.timestampMillis
+      }
+
       val baseActiveSolenoidHours = calculateActiveSolenoidHoursBetween(
         startMillis = previousTimestampMillis,
-        endMillis = event.timestampMillis,
+        endMillis = segmentBurnEndMillis,
         startMinutes = activeStartMin,
         endMinutes = activeEndMin,
         zoneId = zoneId
       )
 
-      val overrideHoursDelta = if (event.eventType == LedgerEventType.DOWNTIME_OVERRIDE) {
+      if (effectivePausedSince != null && !isBottleIdleStatus && event.timestampMillis > effectivePausedSince) {
+        pausedMissedSolenoidHours += calculateActiveSolenoidHoursBetween(
+          startMillis = max(previousTimestampMillis, effectivePausedSince),
+          endMillis = event.timestampMillis,
+          startMinutes = activeStartMin,
+          endMinutes = activeEndMin,
+          zoneId = zoneId
+        )
+      }
+
+      val overrideHoursDelta = if (!isBottleIdleStatus && event.eventType == LedgerEventType.DOWNTIME_OVERRIDE) {
         event.downtimeHoursDelta.takeIf { it.isFinite() } ?: 0.0
       } else {
         0.0
       }
 
-      // Apply override against cumulative timeline so negative overrides logged after recent events are never lost
+      // Apply override against cumulative timeline while never rewinding past the latest physical scale anchor
+      val latestAnchor = weightAnchors.last()
       val rawSegmentActiveHours = baseActiveSolenoidHours + overrideHoursDelta
       val rawSegmentBubbles = rawSegmentActiveHours * SECONDS_PER_HOUR * activeBps
-      val newCumulativeBubbles = (cumulativeBubbles + rawSegmentBubbles).coerceAtLeast(0.0)
+      val newCumulativeBubbles = (cumulativeBubbles + rawSegmentBubbles).coerceAtLeast(latestAnchor.cumulativeBubbles)
       val actualBubblesDelta = newCumulativeBubbles - cumulativeBubbles
       cumulativeBubbles = newCumulativeBubbles
-      cumulativeActiveHours = (cumulativeActiveHours + rawSegmentActiveHours).coerceAtLeast(0.0)
+      val actualActiveHoursDelta = if (activeBps > 1e-6) {
+        actualBubblesDelta / (SECONDS_PER_HOUR * activeBps)
+      } else {
+        0.0
+      }
+      cumulativeActiveHours = (cumulativeActiveHours + actualActiveHoursDelta)
+        .coerceAtLeast(latestAnchor.cumulativeActiveHours)
 
       val previousRemaining = remainingGrams
       val rawConsumedDelta = actualBubblesDelta * activeCoeff
@@ -673,10 +772,13 @@ object Co2PhysicsEngine {
                 }
               } else {
                 val totalLossFromSetup = config.initialNetCo2Grams - measuredNetRemaining
-                segmentFeedback = if (totalLossFromSetup < MIN_CALIBRATION_GRAMS_FROM_SETUP) {
-                  "Remaining weight updated. Need at least ${MIN_CALIBRATION_GRAMS_FROM_SETUP.toInt()}g used to calibrate burn rate."
-                } else {
-                  "Remaining weight updated. Need at least ${MIN_CALIBRATION_ACTIVE_HOURS_SETUP.toInt()} active solenoid hours to calibrate burn rate."
+                segmentFeedback = when {
+                  totalLossFromSetup < MIN_CALIBRATION_GRAMS_FROM_SETUP ->
+                    "Remaining weight updated. Need at least ${MIN_CALIBRATION_GRAMS_FROM_SETUP.toInt()}g used to calibrate burn rate."
+                  cumulativeActiveHours < MIN_CALIBRATION_ACTIVE_HOURS_SETUP ->
+                    "Remaining weight updated. Need at least ${MIN_CALIBRATION_ACTIVE_HOURS_SETUP.toInt()} active solenoid hours to calibrate burn rate."
+                  else ->
+                    "Remaining weight updated. Need at least ${MIN_CALIBRATION_BUBBLES_SETUP.toInt()} bubbles counted to calibrate burn rate."
                 }
               }
 
@@ -718,13 +820,9 @@ object Co2PhysicsEngine {
     val hourlyBurnRate = calculateHourlyBurnRateGrams(activeBps, activeCoeff)
     val dailyBurnRate = calculateDailyBurnRateGrams(activeBps, activeCoeff, currentActiveHoursPerDay)
 
-    val effectivePausedSince = config.pausedSinceMillis?.takeIf { it <= nowMillis }
-    val isLivePaused = effectivePausedSince != null
-    val isBottleIdleStatus = config.bottleStatus != BottleStatus.ACTIVE
-
     val liveBurnEndMillis = when {
       isBottleIdleStatus -> lastSegment.event.timestampMillis
-      effectivePausedSince != null -> min(nowMillis, effectivePausedSince)
+      effectivePausedSince != null -> min(nowMillis, effectivePausedSince).coerceAtLeast(lastSegment.event.timestampMillis)
       else -> nowMillis
     }
 
@@ -735,16 +833,14 @@ object Co2PhysicsEngine {
       endMinutes = activeEndMin,
       zoneId = zoneId
     )
-    val pausedMissedSolenoidHours = if (effectivePausedSince != null && !isBottleIdleStatus) {
-      calculateActiveSolenoidHoursBetween(
+    if (effectivePausedSince != null && !isBottleIdleStatus && nowMillis > effectivePausedSince) {
+      pausedMissedSolenoidHours += calculateActiveSolenoidHoursBetween(
         startMillis = max(effectivePausedSince, lastSegment.event.timestampMillis),
         endMillis = nowMillis,
         startMinutes = activeStartMin,
         endMinutes = activeEndMin,
         zoneId = zoneId
       )
-    } else {
-      0.0
     }
 
     val liveBubbles = (liveActiveHours * SECONDS_PER_HOUR * activeBps).coerceAtLeast(0.0)
@@ -767,7 +863,7 @@ object Co2PhysicsEngine {
     }
 
     val usableRemainingGrams = (currentRemainingGrams - config.dangerThresholdGrams).coerceAtLeast(0.0)
-    val isBelowDanger = currentRemainingGrams <= config.dangerThresholdGrams + 0.01
+    val isBelowDanger = currentRemainingGrams <= 0.5 || currentRemainingGrams <= config.dangerThresholdGrams + 0.01
     val hasActiveBurn = !isBottleIdleStatus && !isLivePaused && hourlyBurnRate > 1e-6 && currentActiveHoursPerDay > 0.0
 
     // 4. Exact projection to Safety Cutoff (dangerThresholdGrams)
@@ -793,25 +889,31 @@ object Co2PhysicsEngine {
     }
 
     // 5. Exact projection to Completely Empty (0g)
-    val emptyTimestampMillis: Long
-    val daysUntilEmpty: Double
+    val rawEmptyTimestampMillis: Long
+    val rawDaysUntilEmpty: Double
     if (currentRemainingGrams <= 0.5) {
-      emptyTimestampMillis = nowMillis
-      daysUntilEmpty = 0.0
+      rawEmptyTimestampMillis = nowMillis
+      rawDaysUntilEmpty = 0.0
     } else if (!hasActiveBurn) {
-      daysUntilEmpty = MAX_PROJECTION_DAYS
-      emptyTimestampMillis = nowMillis + (MAX_PROJECTION_DAYS * MILLIS_PER_DAY).roundToLong()
+      rawDaysUntilEmpty = MAX_PROJECTION_DAYS
+      rawEmptyTimestampMillis = nowMillis + (MAX_PROJECTION_DAYS * MILLIS_PER_DAY).roundToLong()
     } else {
       val requiredActiveHoursToEmpty = currentRemainingGrams / hourlyBurnRate
-      emptyTimestampMillis = projectTimestampAfterActiveHours(
+      rawEmptyTimestampMillis = projectTimestampAfterActiveHours(
         fromMillis = nowMillis,
         requiredActiveHours = requiredActiveHoursToEmpty,
         startMinutes = activeStartMin,
         endMinutes = activeEndMin,
         zoneId = zoneId
       )
-      daysUntilEmpty = ((emptyTimestampMillis - nowMillis) / MILLIS_PER_DAY)
+      rawDaysUntilEmpty = ((rawEmptyTimestampMillis - nowMillis) / MILLIS_PER_DAY)
         .coerceIn(0.0, MAX_PROJECTION_DAYS)
+    }
+    val emptyTimestampMillis = max(rawEmptyTimestampMillis, depletionTimestampMillis)
+    val daysUntilEmpty = if (emptyTimestampMillis != rawEmptyTimestampMillis) {
+      ((emptyTimestampMillis - nowMillis) / MILLIS_PER_DAY).coerceIn(0.0, MAX_PROJECTION_DAYS)
+    } else {
+      rawDaysUntilEmpty
     }
 
     // 6. Conservative (earliest) safety cutoff when uncalibrated
@@ -852,21 +954,30 @@ object Co2PhysicsEngine {
       }
     }
 
-    // 7. Advance Refill Alert timestamp (aligned to waking hours & open refill shop days!)
+    // 7. Advance Refill Alert timestamp (DST-safe lead days, aligned to waking hours & open refill shop days!)
     val safeLeadDays = config.safeLeadTimeDays
-    val leadTimeMillis = safeLeadDays * MILLIS_PER_DAY.toLong()
     val effectiveCutoffForAlert = if (isCalibrated) depletionTimestampMillis else conservativeDepletionTimestampMillis
-    val rawAlertMillis = (effectiveCutoffForAlert - leadTimeMillis).coerceAtLeast(config.setupTimestampMillis)
-    val wakingAlertMillis = if (safeLeadDays > 0 && rawAlertMillis > nowMillis && hasActiveBurn) {
-      adjustAdvanceAlertToWakingHour(rawAlertMillis, effectiveCutoffForAlert, nowMillis, zoneId)
+    val rawAlertCandidate = if (safeLeadDays > 0) {
+      Instant.ofEpochMilli(effectiveCutoffForAlert)
+        .atZone(zoneId)
+        .minusDays(safeLeadDays.toLong())
+        .toInstant()
+        .toEpochMilli()
+    } else {
+      effectiveCutoffForAlert
+    }
+    val minAlertFloor = min(config.setupTimestampMillis, effectiveCutoffForAlert)
+    val rawAlertMillis = rawAlertCandidate.coerceIn(minAlertFloor, effectiveCutoffForAlert)
+    val wakingAlertMillis = if (safeLeadDays > 0 && hasActiveBurn && !isBelowDanger) {
+      adjustAdvanceAlertToWakingHour(rawAlertMillis, effectiveCutoffForAlert, minAlertFloor, zoneId)
     } else {
       rawAlertMillis
     }
-    val (alertTimestampMillis, alertShiftedForShopDays) = if (hasActiveBurn && !isBelowDanger && wakingAlertMillis > config.setupTimestampMillis) {
+    val (alertTimestampMillis, alertShiftedForShopDays) = if (hasActiveBurn && !isBelowDanger && wakingAlertMillis > minAlertFloor) {
       alignTimestampToOpenShopDays(
         candidateMillis = wakingAlertMillis,
         shopDaysMask = config.refillShopDaysMask,
-        minAllowedMillis = config.setupTimestampMillis,
+        minAllowedMillis = minAlertFloor,
         zoneId = zoneId
       )
     } else {
@@ -886,9 +997,19 @@ object Co2PhysicsEngine {
         .coerceAtLeast(MIN_CALIBRATION_GRAMS_FROM_SETUP)
       val remainingGramsForCheckIn = (targetLossGrams - totalConsumedGrams).coerceAtLeast(0.0)
       val totalActiveHoursSoFar = cumulativeActiveHours + liveActiveHours
+      val totalBubblesSoFar = lastSegment.cumulativeBubblesAfter + liveBubbles
+      val remainingBubblesForCheckIn = (MIN_CALIBRATION_BUBBLES_SETUP - totalBubblesSoFar).coerceAtLeast(0.0)
+      val remainingHoursForBubbles = if (activeBps > 1e-6) {
+        remainingBubblesForCheckIn / (activeBps * SECONDS_PER_HOUR)
+      } else {
+        0.0
+      }
       val remainingHoursForCheckIn = max(
-        if (hourlyBurnRate > 1e-6) remainingGramsForCheckIn / hourlyBurnRate else 0.0,
-        (MIN_CALIBRATION_ACTIVE_HOURS_SETUP - totalActiveHoursSoFar).coerceAtLeast(0.0)
+        max(
+          if (hourlyBurnRate > 1e-6) remainingGramsForCheckIn / hourlyBurnRate else 0.0,
+          (MIN_CALIBRATION_ACTIVE_HOURS_SETUP - totalActiveHoursSoFar).coerceAtLeast(0.0)
+        ),
+        remainingHoursForBubbles
       )
       val rawCheckIn = if (remainingHoursForCheckIn <= 0.0) {
         nowMillis
@@ -902,11 +1023,13 @@ object Co2PhysicsEngine {
         )
       }
       val boundedCheckIn = min(rawCheckIn, alertTimestampMillis)
-      if (boundedCheckIn > nowMillis) {
-        adjustAdvanceAlertToWakingHour(boundedCheckIn, alertTimestampMillis, nowMillis, zoneId)
-      } else {
-        boundedCheckIn
-      }
+      adjustAdvanceAlertToWakingHour(
+        candidateMillis = boundedCheckIn,
+        deadlineMillis = alertTimestampMillis,
+        minAllowedMillis = minAlertFloor,
+        zoneId = zoneId,
+        deferEveningToNextMorning = true
+      )
     } else {
       null
     }
@@ -947,7 +1070,7 @@ object Co2PhysicsEngine {
       possibleLeakDetected = possibleLeakDetected,
       latestCalibrationFeedback = latestCalibrationFeedback,
       isPaused = isLivePaused,
-      pausedSinceMillis = effectivePausedSince,
+      pausedSinceMillis = rawPausedSince,
       pausedMissedSolenoidHours = pausedMissedSolenoidHours,
       isUsingCarriedCalibration = isUsingCarriedCalibration,
       alertShiftedForShopDays = alertShiftedForShopDays
@@ -963,19 +1086,26 @@ object Co2PhysicsEngine {
   private fun adjustAdvanceAlertToWakingHour(
     candidateMillis: Long,
     deadlineMillis: Long,
-    nowMillis: Long,
-    zoneId: ZoneId
+    minAllowedMillis: Long,
+    zoneId: ZoneId,
+    deferEveningToNextMorning: Boolean = false
   ): Long {
     val zdt = Instant.ofEpochMilli(candidateMillis).atZone(zoneId)
     val hour = zdt.hour
     val adjusted = when {
       hour < 8 -> {
         val morning = zdt.toLocalDate().atTime(8, 30).atZone(zoneId).toInstant().toEpochMilli()
-        if (morning <= deadlineMillis - (12L * MILLIS_PER_HOUR.toLong())) morning else candidateMillis
+        val limit = if (deferEveningToNextMorning) deadlineMillis else deadlineMillis - (12L * MILLIS_PER_HOUR.toLong())
+        if (morning <= limit) morning else candidateMillis
       }
       hour >= 21 -> {
-        val evening = zdt.toLocalDate().atTime(19, 0).atZone(zoneId).toInstant().toEpochMilli()
-        if (evening > nowMillis) evening else candidateMillis
+        if (deferEveningToNextMorning) {
+          val nextMorning = zdt.toLocalDate().plusDays(1).atTime(8, 30).atZone(zoneId).toInstant().toEpochMilli()
+          if (nextMorning <= deadlineMillis) nextMorning else candidateMillis
+        } else {
+          val evening = zdt.toLocalDate().atTime(19, 0).atZone(zoneId).toInstant().toEpochMilli()
+          if (evening >= minAllowedMillis) evening else candidateMillis
+        }
       }
       else -> candidateMillis
     }

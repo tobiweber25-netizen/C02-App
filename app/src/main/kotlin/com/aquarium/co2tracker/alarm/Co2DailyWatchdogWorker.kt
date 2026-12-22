@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.aquarium.co2tracker.data.Co2Repository
+import com.aquarium.co2tracker.widget.Co2WidgetProvider
 
 /**
  * Redundant daily safety net watchdog for long-range alert reliability across all active cylinders.
@@ -18,6 +19,7 @@ class Co2DailyWatchdogWorker(
       val repository = Co2Repository(applicationContext)
       val allProjections = repository.getAllProjections()
       Co2AlarmScheduler.evaluateAndNotifyAllActive(applicationContext, allProjections)
+      Co2WidgetProvider.refreshAllWidgetsNow(applicationContext)
       Result.success()
     } catch (_: Exception) {
       Result.retry()

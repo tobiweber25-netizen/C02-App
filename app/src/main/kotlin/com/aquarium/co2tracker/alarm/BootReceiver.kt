@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.aquarium.co2tracker.data.Co2Repository
+import com.aquarium.co2tracker.widget.Co2WidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,15 +36,12 @@ class BootReceiver : BroadcastReceiver() {
         try {
           val repository = Co2Repository(context)
           val allProjections = repository.getAllProjections()
-          if (isPermissionStateChange) {
-            Co2AlarmScheduler.scheduleForAllActive(context, allProjections)
-          } else {
-            Co2AlarmScheduler.evaluateAndNotifyAllActive(context, allProjections)
-          }
+          Co2AlarmScheduler.evaluateAndNotifyAllActive(context, allProjections)
+          Co2WidgetProvider.refreshAllWidgetsNow(context)
         } catch (_: Exception) {
           // Graceful catch for direct-boot / credential-encrypted storage before unlock
         } finally {
-          pendingResult.finish()
+          pendingResult?.finish()
         }
       }
     }

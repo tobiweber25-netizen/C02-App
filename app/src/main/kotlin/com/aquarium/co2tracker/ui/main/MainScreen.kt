@@ -110,7 +110,11 @@ fun MainScreen(
 
   val notificationPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission(),
-    onResult = { /* User can manage notifications anytime from Settings */ }
+    onResult = { granted ->
+      if (granted) {
+        viewModel.onNotificationPermissionGranted()
+      }
+    }
   )
 
   LaunchedEffect(Unit) {
@@ -217,9 +221,20 @@ fun MainScreen(
   if (uiState.showSetupDialog) {
     val editMode = isEditSettingsMode && uiState.projection != null && !isAddBottleMode
     val addMode = isAddBottleMode
-    val prevCalibrated = uiState.projection?.takeIf { it.isScaleCalibrated }?.activeGramsPerBubble
+    val prevCalibrated = uiState.projection
+      ?.takeIf { it.isScaleCalibrated && !it.possibleLeakDetected }
+      ?.activeGramsPerBubble
+    val dialogConfig = if (!editMode && !addMode && projection != null) {
+      projection.config.copy(
+        startingBps = projection.currentBps,
+        solenoidStartMinutes = projection.currentStartMinutes,
+        solenoidEndMinutes = projection.currentEndMinutes
+      )
+    } else {
+      projection?.config
+    }
     InitialCylinderSetupDialog(
-      currentConfig = uiState.projection?.config,
+      currentConfig = dialogConfig,
       isEditSettingsMode = editMode,
       isAddBottleMode = addMode,
       previousCalibratedCoeff = prevCalibrated,

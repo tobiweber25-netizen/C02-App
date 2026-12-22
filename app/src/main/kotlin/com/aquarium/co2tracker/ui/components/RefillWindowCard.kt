@@ -11,12 +11,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.aquarium.co2tracker.domain.BottleStatus
+import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.CylinderProjection
 import com.aquarium.co2tracker.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 private data class RefillBannerState(
@@ -25,13 +26,6 @@ private data class RefillBannerState(
   val subtext: String,
   val reagentTag: String
 )
-
-private fun formatDaysLabel(days: Double): String {
-  if (!days.isFinite() || days <= 0.0) return "Under 1 day"
-  if (days < 1.0) return "Under 1 day"
-  val count = ceil(days).toInt()
-  return if (count == 1) "1 day" else "$count days"
-}
 
 @Composable
 fun RefillWindowCard(
@@ -60,6 +54,18 @@ fun RefillWindowCard(
   val cutoffPercentInt = projection.config.dangerThresholdPercent.roundToInt()
 
   val state = when {
+    projection.config.bottleStatus == BottleStatus.SPARE_FULL -> RefillBannerState(
+      accent = StarphireCyan,
+      headline = "Full spare ready",
+      subtext = "Not connected to tank — swap in from Bottle Fleet when needed.",
+      reagentTag = "SPARE"
+    )
+    projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> RefillBannerState(
+      accent = DropCheckerCoral,
+      headline = "Awaiting refill",
+      subtext = "Marked empty — refill at shop and mark ready in Bottle Fleet.",
+      reagentTag = "REFILL"
+    )
     projection.isEmpty -> RefillBannerState(
       accent = DropCheckerCoral,
       headline = "Cylinder likely empty",
@@ -69,7 +75,7 @@ fun RefillWindowCard(
     projection.isBelowDangerThreshold -> RefillBannerState(
       accent = DropCheckerCoral,
       headline = "Below safety floor",
-      subtext = "End-of-tank dump risk. Est. empty around $emptyDateStr (${formatDaysLabel(projection.daysUntilEmpty)}).",
+      subtext = "End-of-tank dump risk. Est. empty around $emptyDateStr (${Co2DisplayFormat.formatDaysLabel(projection.daysUntilEmpty)}).",
       reagentTag = "CRITICAL"
     )
     projection.isPaused -> RefillBannerState(
@@ -92,9 +98,9 @@ fun RefillWindowCard(
       accent = DropCheckerAmber,
       headline = "Refill window open",
       subtext = if (projection.isScaleCalibrated) {
-        "${formatDaysLabel(effectiveCutoffDays)} to $cutoffPercentInt% cutoff • empty around $emptyDateStr."
+        "${Co2DisplayFormat.formatDaysLabel(effectiveCutoffDays)} to $cutoffPercentInt% cutoff • empty around $emptyDateStr."
       } else {
-        "${formatDaysLabel(effectiveCutoffDays)} to earliest cutoff — weigh bottle to confirm."
+        "${Co2DisplayFormat.formatDaysLabel(effectiveCutoffDays)} to earliest cutoff — weigh bottle to confirm."
       },
       reagentTag = "REFILL NOW"
     )
@@ -102,7 +108,7 @@ fun RefillWindowCard(
       val leadDays = projection.config.safeLeadTimeDays
       RefillBannerState(
         accent = DropCheckerOptimal,
-        headline = "${formatDaysLabel(daysToRefill)} to refill window",
+        headline = "${Co2DisplayFormat.formatDaysLabel(daysToRefill)} to refill window",
         subtext = if (projection.isScaleCalibrated) {
           "Scale-locked alert armed $leadDays d before $cutoffPercentInt% cutoff."
         } else {
@@ -115,10 +121,14 @@ fun RefillWindowCard(
 
   // Fractions along [0..1] representing total cylinder capacity
   val totalNet = projection.config.initialNetCo2Grams.coerceAtLeast(1.0)
-  val cutoffFraction = (projection.config.dangerThresholdGrams / totalNet).toFloat().coerceIn(0.05f, 0.50f)
+  val cutoffFraction = if (projection.config.dangerThresholdPercent <= 0.0) {
+    0.0f
+  } else {
+    (projection.config.dangerThresholdGrams / totalNet).toFloat().coerceIn(0.05f, 0.95f)
+  }
   val alertGrams = projection.config.dangerThresholdGrams +
     (projection.config.safeLeadTimeDays * projection.dailyBurnRateGrams)
-  val alertFraction = (alertGrams / totalNet).toFloat().coerceIn(cutoffFraction + 0.03f, 0.92f)
+  val alertFraction = (alertGrams / totalNet).toFloat().coerceIn(cutoffFraction, 0.98f)
   val currentFraction = (projection.remainingTotalPercent / 100.0).toFloat().coerceIn(0f, 1f)
 
   RimlessGlassSurface(
@@ -350,13 +360,20 @@ fun RefillWindowCard(
           )
           Spacer(modifier = Modifier.height(Spacing.xs))
           Text(
-            text = if (projection.hasActiveBurn || projection.isBelowDangerThreshold) alertDateStr else "Paused",
+            text = when {
+              projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Spare"
+              projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> "Refill"
+              projection.hasActiveBurn || projection.isBelowDangerThreshold -> alertDateStr
+              else -> "Paused"
+            },
             style = AquaTextStyles.monoBody,
             color = state.accent
           )
           Spacer(modifier = Modifier.height(Spacing.xxs))
           Text(
             text = when {
+              projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Swap onto tank to arm"
+              projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> "Mark refilled when full"
               projection.isPaused -> "Paused — resume to arm"
               projection.hasActiveBurn && projection.alertShiftedForShopDays ->
                 "At $alertTimeStr • shifted for shop days"
@@ -382,10 +399,11 @@ fun RefillWindowCard(
           )
           Spacer(modifier = Modifier.height(Spacing.xs))
           Text(
-            text = if (projection.hasActiveBurn || projection.isBelowDangerThreshold) {
-              "$depletionDateStr $depletionYearStr"
-            } else {
-              "Paused"
+            text = when {
+              projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Standby"
+              projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> "Empty"
+              projection.hasActiveBurn || projection.isBelowDangerThreshold -> "$depletionDateStr $depletionYearStr"
+              else -> "Paused"
             },
             style = AquaTextStyles.monoBody,
             color = InkPrimary
@@ -422,7 +440,9 @@ fun RefillWindowCard(
           Spacer(modifier = Modifier.height(Spacing.xxs))
           Text(
             text = when {
-              projection.isEmpty -> "Now — check canister immediately"
+              projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Not active (full spare)"
+              projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> "Now — refill cylinder"
+              projection.isPaused -> "Paused (tap Resume)"
               !projection.hasActiveBurn -> "Paused (0 BPS)"
               else -> "$emptyDateStr $emptyYearStr"
             },
@@ -432,7 +452,7 @@ fun RefillWindowCard(
         }
         if (projection.hasActiveBurn && !projection.isEmpty) {
           Text(
-            text = formatDaysLabel(projection.daysUntilEmpty),
+            text = Co2DisplayFormat.formatDaysLabel(projection.daysUntilEmpty),
             style = AquaTextStyles.monoCaption,
             color = InkSecondary
           )

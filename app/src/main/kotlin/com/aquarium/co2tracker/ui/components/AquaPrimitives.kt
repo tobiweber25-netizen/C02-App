@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import com.aquarium.co2tracker.ui.theme.*
 import java.util.Calendar
+import java.util.Locale
 
 enum class AquaIconType {
   BRAND_DROPLET,
@@ -75,7 +76,7 @@ fun formatMinuteOfDay(minutes: Int): String {
   val normalized = ((minutes % 1440) + 1440) % 1440
   val h = normalized / 60
   val m = normalized % 60
-  return String.format("%02d:%02d", h, m)
+  return String.format(Locale.US, "%02d:%02d", h, m)
 }
 
 @Composable

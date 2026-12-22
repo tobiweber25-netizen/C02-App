@@ -44,6 +44,7 @@ object Co2AlertPolicy {
   const val DAILY_FOLLOWUP_MILLIS = 24L * 3_600_000L
   const val FUTURE_RESET_MARGIN_MILLIS = 5L * 60_000L
   const val PAUSED_REMINDER_DELAY_MILLIS = 18L * 3_600_000L
+  const val IMMEDIATE_CATCHUP_DELAY_MILLIS = 5_000L
 
   fun normalizeStateForProjection(
     projection: CylinderProjection,
@@ -65,6 +66,7 @@ object Co2AlertPolicy {
 
     val lastStage = state.lastNotifiedStage
     if (lastStage != null) {
+      val clockRolledBack = state.lastNotifiedAtMillis > nowMillis + FUTURE_RESET_MARGIN_MILLIS
       val stillInStage = when (lastStage) {
         AlertStage.PAUSED_REMINDER -> projection.isPaused
         AlertStage.CHECK_IN -> true
@@ -72,7 +74,7 @@ object Co2AlertPolicy {
         AlertStage.DANGER_CUTOFF -> projection.isBelowDangerThreshold || projection.depletionTimestampMillis <= nowMillis + FUTURE_RESET_MARGIN_MILLIS
         AlertStage.EMPTY -> projection.isEmpty || projection.emptyTimestampMillis <= nowMillis + FUTURE_RESET_MARGIN_MILLIS
       }
-      if (!stillInStage) {
+      if (clockRolledBack || !stillInStage) {
         state = state.copy(lastNotifiedStage = null, lastNotifiedAtMillis = 0L)
       }
     }
@@ -95,6 +97,7 @@ object Co2AlertPolicy {
     // Forgotten live-pause reminder (once per pause session after 18h)
     val pausedSince = projection.pausedSinceMillis
     if (projection.isPaused && pausedSince != null) {
+      if (projection.isEmpty || projection.currentBps <= 0.0) return null
       val remindAt = pausedSince + PAUSED_REMINDER_DELAY_MILLIS
       return if (nowWithGrace >= remindAt && state.pausedReminderForMillis != pausedSince) {
         AlertStage.PAUSED_REMINDER
@@ -102,6 +105,8 @@ object Co2AlertPolicy {
         null
       }
     }
+
+    if (!projection.hasActiveBurn) return null
 
     val dueStage: AlertStage? = when {
       projection.isEmpty || (projection.hasActiveBurn && projection.emptyTimestampMillis <= nowWithGrace) ->
@@ -155,7 +160,8 @@ object Co2AlertPolicy {
   fun computeNextAlarmPlan(
     projection: CylinderProjection,
     rawState: AlertDeliveryState,
-    nowMillis: Long
+    nowMillis: Long,
+    deferDueUntilNextFollowUp: Boolean = false
   ): NextAlarmPlan? {
     if (projection.config.bottleStatus != BottleStatus.ACTIVE) return null
 
@@ -165,17 +171,31 @@ object Co2AlertPolicy {
     // Live-paused bottle: schedule forgotten-pause nudge at +18h
     val pausedSince = projection.pausedSinceMillis
     if (projection.isPaused && pausedSince != null) {
-      if (state.pausedReminderForMillis == pausedSince) return null
+      if (projection.isEmpty || projection.currentBps <= 0.0 || state.pausedReminderForMillis == pausedSince) {
+        return null
+      }
       val remindAt = pausedSince + PAUSED_REMINDER_DELAY_MILLIS
-      return if (remindAt > nowMillis + ALARM_WAKEUP_GRACE_MILLIS) {
-        NextAlarmPlan(AlertStage.PAUSED_REMINDER, remindAt, cid)
+      return if (!deferDueUntilNextFollowUp) {
+        NextAlarmPlan(AlertStage.PAUSED_REMINDER, max(nowMillis + IMMEDIATE_CATCHUP_DELAY_MILLIS, remindAt), cid)
       } else {
-        null
+        NextAlarmPlan(AlertStage.PAUSED_REMINDER, max(nowMillis + DAILY_FOLLOWUP_MILLIS, remindAt), cid)
       }
     }
 
-    if (!projection.hasActiveBurn && !projection.isBelowDangerThreshold && !projection.isEmpty) {
+    if (!projection.hasActiveBurn) {
       return null
+    }
+
+    val pendingDueStage = evaluateDueNotification(projection, state, nowMillis, graceMillis = ALARM_WAKEUP_GRACE_MILLIS)
+    if (pendingDueStage != null && !deferDueUntilNextFollowUp) {
+      val targetTs = when (pendingDueStage) {
+        AlertStage.PAUSED_REMINDER -> (pausedSince ?: nowMillis) + PAUSED_REMINDER_DELAY_MILLIS
+        AlertStage.CHECK_IN -> projection.recommendedCheckInTimestampMillis ?: nowMillis
+        AlertStage.REFILL_WARNING -> projection.alertTimestampMillis
+        AlertStage.DANGER_CUTOFF -> projection.depletionTimestampMillis
+        AlertStage.EMPTY -> projection.emptyTimestampMillis
+      }
+      return NextAlarmPlan(pendingDueStage, max(nowMillis + IMMEDIATE_CATCHUP_DELAY_MILLIS, targetTs), cid)
     }
 
     // 1. Recommended first scale check-in (only when uncalibrated and still before refill alert)
@@ -233,6 +253,10 @@ object Co2AlertPolicy {
         state.lastNotifiedAtMillis + DAILY_FOLLOWUP_MILLIS
       )
       return NextAlarmPlan(stage, nextFollowUp, cid)
+    }
+
+    if (pendingDueStage != null && deferDueUntilNextFollowUp) {
+      return NextAlarmPlan(pendingDueStage, nowMillis + DAILY_FOLLOWUP_MILLIS, cid)
     }
 
     return null

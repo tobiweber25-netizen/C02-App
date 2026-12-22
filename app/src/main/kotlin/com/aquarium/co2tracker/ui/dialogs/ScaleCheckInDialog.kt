@@ -1,13 +1,16 @@
 package com.aquarium.co2tracker.ui.dialogs
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import com.aquarium.co2tracker.domain.Co2InputValidator
 import com.aquarium.co2tracker.domain.Co2PhysicsEngine
 import com.aquarium.co2tracker.domain.CylinderProjection
 import com.aquarium.co2tracker.ui.components.*
@@ -23,21 +26,25 @@ fun ScaleCheckInDialog(
   onDismiss: () -> Unit,
   onConfirm: (scaleWeightGrams: Double) -> Unit
 ) {
-  val tare = projection.config.effectiveTareWeightGrams
+  val hasRegulator = projection.config.includeRegulatorWeight
+  val emptyBase = projection.config.effectiveTareWeightGrams
+  val bareTare = projection.config.tareWeightGrams
+  val regulatorWeight = projection.config.regulatorWeightGrams
   val fullGross = projection.config.fullGrossWeightGrams
-  val estimatedGross = tare + projection.remainingCo2Grams
+  val estimatedGross = emptyBase + projection.remainingCo2Grams
   var weightText by remember { mutableStateOf("") }
 
-  // Allow up to 50g below tare for real-world kitchen scale tolerance on an empty canister
-  val minAllowedWeight = (tare - 50.0).coerceAtLeast(0.0)
-  val inputWeight = Co2PhysicsEngine.parseDecimalInput(weightText)
-  val isAboveMin = inputWeight != null && inputWeight >= minAllowedWeight
-  val isNotExceedingGross = inputWeight != null && inputWeight <= fullGross
-  val isValid = isAboveMin && isNotExceedingGross
-  val isAtOrBelowTare = inputWeight != null && inputWeight <= tare
+  val validation = Co2InputValidator.validateScaleCheckInInput(
+    weightText = weightText,
+    effectiveTareGrams = emptyBase,
+    fullGrossGrams = fullGross,
+    includeRegulatorWeight = hasRegulator
+  )
+  val inputWeight = validation.weightGrams
+  val isValid = validation.isValid
 
   val preview = remember(projection, inputWeight, isValid) {
-    if (isValid) {
+    if (isValid && inputWeight != null) {
       Co2PhysicsEngine.previewScaleCheckIn(
         projection = projection,
         measuredScaleWeightGrams = inputWeight
@@ -49,145 +56,190 @@ fun ScaleCheckInDialog(
 
   val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
 
+  val subtitleText = if (hasRegulator) {
+    "Weigh bottle + gas + regulator together to snap remaining CO2 and calibrate your burn rate."
+  } else {
+    "Weigh the bare bottle + gas only (no regulator) to snap remaining CO2 and calibrate your burn rate."
+  }
+
   AquaModalSheet(
     title = "Scale Check-In Calibration",
-    subtitle = "Weigh your cylinder on a scale to snap remaining CO2 to reality and calibrate your real burn rate.",
+    subtitle = subtitleText,
     iconType = AquaIconType.SCALE_BALANCE,
     accentColor = DropCheckerOptimal,
     onDismiss = onDismiss
   ) {
-    OutlinedTextField(
-      value = weightText,
-      onValueChange = { weightText = it },
-      label = { Text("Current Scale Weight (grams)") },
-      placeholder = { Text("Estimated ~${estimatedGross.roundToInt()}g") },
-      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-      singleLine = true,
-      isError = weightText.isNotBlank() && !isValid,
-      shape = RoundedCornerShape(Radius.md),
-      colors = aquaTextFieldColors(DropCheckerOptimal),
-      modifier = Modifier.fillMaxWidth()
-    )
-
-    if (inputWeight != null && !isAboveMin) {
-      Spacer(modifier = Modifier.height(Spacing.xs))
-      Text(
-        text = "Scale reading is far below tare weight (${tare.roundToInt()}g). Check whether regulator weight is included.",
-        style = AquaTextStyles.caption,
-        color = DropCheckerCoral
-      )
-    } else if (inputWeight != null && !isNotExceedingGross) {
-      Spacer(modifier = Modifier.height(Spacing.xs))
-      Text(
-        text = "Scale weight cannot exceed full gross weight (${fullGross.roundToInt()}g).",
-        style = AquaTextStyles.caption,
-        color = DropCheckerAmber
-      )
-    } else if (isValid && isAtOrBelowTare) {
-      Spacer(modifier = Modifier.height(Spacing.xs))
-      Text(
-        text = "At or below tare (${tare.roundToInt()}g) — will record 0g CO2 remaining (empty cylinder).",
-        style = AquaTextStyles.caption,
-        color = DropCheckerCoral
-      )
-    }
-
-    Spacer(modifier = Modifier.height(Spacing.md))
-
-    val previewAccent = when {
-      preview?.possibleLeakDetected == true -> DropCheckerCoral
-      preview?.willRecalibrateRate == true -> DropCheckerOptimal
-      preview != null -> DropCheckerAmber
-      else -> InkTertiary
-    }
-
-    GlassInsetWell(
-      modifier = Modifier.fillMaxWidth(),
-      borderColor = if (preview != null) previewAccent.copy(alpha = AlphaTokens.rimMedium) else GlassWellBorder,
-      contentPadding = PaddingValues(Spacing.md)
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .weight(1f, fill = false)
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(Spacing.md)
     ) {
-      Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+      val modeAccent = if (hasRegulator) DropCheckerOptimal else StarphireCyan
+      GlassInsetWell(
+        modifier = Modifier.fillMaxWidth(),
+        borderColor = modeAccent.copy(alpha = AlphaTokens.rimMedium),
+        contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm)
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
+          Text(
+            text = if (hasRegulator) "WEIGH WITH REGULATOR ATTACHED" else "WEIGH BARE BOTTLE (NO REGULATOR)",
+            style = AquaTextStyles.monoMicro,
+            color = modeAccent
+          )
+          Text(
+            text = if (hasRegulator) {
+              String.format(
+                Locale.US,
+                "Empty bottle %,dg + Regulator %,dg = %,dg empty base • Full: %,dg",
+                bareTare.roundToInt(),
+                regulatorWeight.roundToInt(),
+                emptyBase.roundToInt(),
+                fullGross.roundToInt()
+              )
+            } else {
+              String.format(
+                Locale.US,
+                "Empty bottle tare: %,dg • Full gross: %,dg",
+                emptyBase.roundToInt(),
+                fullGross.roundToInt()
+              )
+            },
+            style = AquaTextStyles.caption,
+            color = InkSecondary
+          )
+        }
+      }
+
+      OutlinedTextField(
+        value = weightText,
+        onValueChange = { weightText = it },
+        label = {
+          Text(
+            if (hasRegulator) {
+              "Current Scale Weight (g) — Bottle + Gas + Regulator"
+            } else {
+              "Current Scale Weight (g) — Bottle + Gas Only"
+            }
+          )
+        },
+        placeholder = { Text("Estimated ~${estimatedGross.roundToInt()}g") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        singleLine = true,
+        isError = weightText.isNotBlank() && !isValid,
+        shape = RoundedCornerShape(Radius.md),
+        colors = aquaTextFieldColors(DropCheckerOptimal),
+        modifier = Modifier.fillMaxWidth()
+      )
+
+      if (validation.message != null) {
+        val messageColor = when {
+          validation.isWarningOnly -> DropCheckerAmber
+          else -> DropCheckerCoral
+        }
         Text(
-          text = when {
-            preview == null -> "ENTER SCALE READING TO PREVIEW"
-            preview.possibleLeakDetected -> "CALIBRATION + POSSIBLE LEAK WARNING"
-            preview.willRecalibrateRate -> "BURN RATE CALIBRATION LOCK"
-            else -> "REMAINING WEIGHT SNAP ONLY"
-          },
-          style = AquaTextStyles.monoMicro,
-          color = previewAccent
+          text = validation.message,
+          style = AquaTextStyles.caption,
+          color = messageColor
         )
+      }
 
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-          Text(text = "Total CO2 Consumed", style = AquaTextStyles.caption, color = InkSecondary)
+      val previewAccent = when {
+        preview?.possibleLeakDetected == true -> DropCheckerCoral
+        preview?.willRecalibrateRate == true -> DropCheckerOptimal
+        preview != null -> DropCheckerAmber
+        else -> InkTertiary
+      }
+
+      GlassInsetWell(
+        modifier = Modifier.fillMaxWidth(),
+        borderColor = if (preview != null) previewAccent.copy(alpha = AlphaTokens.rimMedium) else GlassWellBorder,
+        contentPadding = PaddingValues(Spacing.md)
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
           Text(
-            text = String.format(Locale.US, "%,dg", (preview?.exactConsumedGrams ?: 0.0).roundToInt()),
-            style = AquaTextStyles.monoBody,
-            color = InkPrimary
+            text = when {
+              preview == null -> "ENTER SCALE READING TO PREVIEW"
+              preview.possibleLeakDetected -> "CALIBRATION + POSSIBLE LEAK WARNING"
+              preview.willRecalibrateRate -> "BURN RATE CALIBRATION LOCK"
+              else -> "REMAINING WEIGHT SNAP ONLY"
+            },
+            style = AquaTextStyles.monoMicro,
+            color = previewAccent
           )
-        }
 
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-          Text(text = "Snap Remaining Net CO2", style = AquaTextStyles.caption, color = InkSecondary)
-          Text(
-            text = String.format(
-              Locale.US,
-              "%,dg / %,dg",
-              (preview?.remainingAfterGrams ?: 0.0).roundToInt(),
-              projection.config.initialNetCo2Grams.roundToInt()
-            ),
-            style = AquaTextStyles.monoBody,
-            color = if (preview != null) previewAccent else InkSecondary
-          )
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-          Text(text = "Resulting Mass / Bubble", style = AquaTextStyles.caption, color = InkSecondary)
-          Text(
-            text = String.format(
-              Locale.US,
-              "%.5fg",
-              preview?.resultingGramsPerBubble ?: projection.activeGramsPerBubble
-            ),
-            style = AquaTextStyles.monoCaption,
-            color = if (preview?.willRecalibrateRate == true) PearlEmerald else InkTertiary
-          )
-        }
-
-        if (preview != null && projection.hasActiveBurn && preview.remainingAfterGrams > 0.5) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
           ) {
-            Text(text = "Updated Empty Est. (0g)", style = AquaTextStyles.caption, color = InkSecondary)
+            Text(text = "Total CO2 Consumed", style = AquaTextStyles.caption, color = InkSecondary)
             Text(
-              text = dateFormatter.format(Date(preview.projectedEmptyMillis)),
-              style = AquaTextStyles.monoCaption,
+              text = String.format(Locale.US, "%,dg", (preview?.exactConsumedGrams ?: 0.0).roundToInt()),
+              style = AquaTextStyles.monoBody,
               color = InkPrimary
             )
           }
-        }
 
-        if (preview != null) {
-          Spacer(modifier = Modifier.height(Spacing.xxs))
-          Text(
-            text = if (preview.possibleLeakDetected) {
-              "Warning: CO2 drop is much faster than normal for your BPS & pressure—check for slow leaks."
-            } else {
-              preview.feedbackMessage
-            },
-            style = AquaTextStyles.caption,
-            color = if (preview.possibleLeakDetected) DropCheckerCoral else InkSecondary
-          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Text(text = "Snap Remaining Net CO2", style = AquaTextStyles.caption, color = InkSecondary)
+            Text(
+              text = String.format(
+                Locale.US,
+                "%,dg / %,dg",
+                (preview?.remainingAfterGrams ?: 0.0).roundToInt(),
+                projection.config.initialNetCo2Grams.roundToInt()
+              ),
+              style = AquaTextStyles.monoBody,
+              color = if (preview != null) previewAccent else InkSecondary
+            )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Text(text = "Resulting Mass / Bubble", style = AquaTextStyles.caption, color = InkSecondary)
+            Text(
+              text = String.format(
+                Locale.US,
+                "%.5fg",
+                preview?.resultingGramsPerBubble ?: projection.activeGramsPerBubble
+              ),
+              style = AquaTextStyles.monoCaption,
+              color = if (preview?.willRecalibrateRate == true) PearlEmerald else InkTertiary
+            )
+          }
+
+          if (preview != null && projection.hasActiveBurn && preview.remainingAfterGrams > 0.5) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+              Text(text = "Updated Empty Est. (0g)", style = AquaTextStyles.caption, color = InkSecondary)
+              Text(
+                text = dateFormatter.format(Date(preview.projectedEmptyMillis)),
+                style = AquaTextStyles.monoCaption,
+                color = InkPrimary
+              )
+            }
+          }
+
+          if (preview != null) {
+            Spacer(modifier = Modifier.height(Spacing.xxs))
+            Text(
+              text = if (preview.possibleLeakDetected) {
+                "Warning: CO2 drop is much faster than normal for your BPS & pressure—check for slow leaks."
+              } else {
+                preview.feedbackMessage
+              },
+              style = AquaTextStyles.caption,
+              color = if (preview.possibleLeakDetected) DropCheckerCoral else InkSecondary
+            )
+          }
         }
       }
     }
@@ -209,7 +261,7 @@ fun ScaleCheckInDialog(
 
       Button(
         onClick = {
-          if (isValid) onConfirm(inputWeight)
+          if (isValid && inputWeight != null) onConfirm(inputWeight)
         },
         enabled = isValid,
         modifier = Modifier.weight(1.4f),

@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.DropCheckerStatus
 import com.aquarium.co2tracker.domain.EvaluatedLedgerSegment
 import com.aquarium.co2tracker.domain.LedgerEvent
@@ -397,13 +398,13 @@ private fun LedgerTimelineRow(
   }
 
   val detailValue = when (event.eventType) {
-    LedgerEventType.SETUP -> "Initial fill @ ${event.bps} BPS"
-    LedgerEventType.BPS_CHANGE -> "Flow set to ${event.bps} BPS"
+    LedgerEventType.SETUP -> "Initial fill @ ${Co2DisplayFormat.formatBps(event.bps)} BPS"
+    LedgerEventType.BPS_CHANGE -> "Flow set to ${Co2DisplayFormat.formatBps(event.bps)} BPS"
     LedgerEventType.SCHEDULE_CHANGE ->
       "Window ${formatMinuteOfDay(event.solenoidStartMinutes)} – ${formatMinuteOfDay(event.solenoidEndMinutes)}"
     LedgerEventType.DOWNTIME_OVERRIDE -> {
-      val sign = if (event.downtimeHoursDelta >= 0) "+" else ""
-      "Override $sign${event.downtimeHoursDelta} hrs"
+      val formatted = String.format(Locale.US, "%+.2f", event.downtimeHoursDelta).trimEnd('0').trimEnd('.')
+      "Override $formatted hrs"
     }
     LedgerEventType.SCALE_CALIBRATION -> {
       val grams = event.scaleWeightGrams?.roundToInt() ?: 0

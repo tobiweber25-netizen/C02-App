@@ -47,7 +47,7 @@ fun InitialCylinderSetupDialog(
   var tareWeightText by remember {
     mutableStateOf(
       if (!isAddBottleMode && currentConfig != null && currentConfig.tareWeightGrams > 0.0) {
-        currentConfig.tareWeightGrams.roundToInt().toString()
+        Co2DisplayFormat.formatEditableDecimal(currentConfig.tareWeightGrams)
       } else {
         ""
       }
@@ -56,28 +56,32 @@ fun InitialCylinderSetupDialog(
   var fullGrossText by remember {
     mutableStateOf(
       if (!isAddBottleMode && currentConfig != null && currentConfig.fullGrossWeightGrams > 0.0) {
-        currentConfig.fullGrossWeightGrams.roundToInt().toString()
+        Co2DisplayFormat.formatEditableDecimal(currentConfig.fullGrossWeightGrams)
       } else {
         ""
       }
     )
   }
-  var includeRegulator by remember { mutableStateOf(currentConfig?.includeRegulatorWeight ?: false) }
+  var includeRegulator by remember {
+    mutableStateOf(if (isAddBottleMode) false else (currentConfig?.includeRegulatorWeight ?: false))
+  }
   var regulatorWeightText by remember {
     mutableStateOf(
-      if (currentConfig != null && currentConfig.regulatorWeightGrams > 0.0) {
-        currentConfig.regulatorWeightGrams.roundToInt().toString()
+      if (!isAddBottleMode && currentConfig != null && currentConfig.regulatorWeightGrams > 0.0) {
+        Co2DisplayFormat.formatEditableDecimal(currentConfig.regulatorWeightGrams)
       } else {
         ""
       }
     )
   }
 
-  var workingPressureText by remember { mutableStateOf(currentConfig?.workingPressureValue?.toString() ?: "2.5") }
+  var workingPressureText by remember {
+    mutableStateOf(currentConfig?.workingPressureValue?.let(Co2DisplayFormat::formatEditableDecimal) ?: "2.5")
+  }
   var pressureUnit by remember { mutableStateOf(currentConfig?.workingPressureUnit ?: PressureUnit.BAR) }
   var fluidType by remember { mutableStateOf(currentConfig?.fluidType ?: FluidType.WATER) }
   var elevationText by remember {
-    mutableStateOf(if (currentConfig != null) currentConfig.elevationMeters.roundToInt().toString() else "0")
+    mutableStateOf(if (currentConfig != null) Co2DisplayFormat.formatEditableDecimal(currentConfig.elevationMeters) else "0")
   }
 
   val curStartH = (currentConfig?.solenoidStartMinutes ?: (10 * 60 + 30)) / 60
@@ -90,15 +94,17 @@ fun InitialCylinderSetupDialog(
   var endHourText by remember { mutableStateOf(String.format(Locale.US, "%02d", curEndH)) }
   var endMinText by remember { mutableStateOf(String.format(Locale.US, "%02d", curEndM)) }
 
-  var startingBpsText by remember { mutableStateOf((currentConfig?.startingBps ?: 1.5).toString()) }
-  var dangerThresholdText by remember { mutableStateOf((currentConfig?.dangerThresholdPercent ?: 10.0).roundToInt().toString()) }
+  var startingBpsText by remember { mutableStateOf(Co2DisplayFormat.formatEditableDecimal(currentConfig?.startingBps ?: 1.5)) }
+  var dangerThresholdText by remember { mutableStateOf(Co2DisplayFormat.formatEditableDecimal(currentConfig?.dangerThresholdPercent ?: 10.0)) }
   var leadTimeDaysText by remember { mutableStateOf((currentConfig?.notificationLeadTimeDays ?: 5).toString()) }
 
   // Upgrade #3: Carry-over calibration & Refill Cost
   val canCarryCalibration = !isEditSettingsMode && !isAddBottleMode && previousCalibratedCoeff != null
   var carryCalibration by remember { mutableStateOf(canCarryCalibration) }
   var refillCostText by remember {
-    mutableStateOf(currentConfig?.lastRefillCost?.takeIf { it > 0.0 }?.toString().orEmpty())
+    mutableStateOf(
+      if (isAddBottleMode) "" else currentConfig?.lastRefillCost?.takeIf { it > 0.0 }?.let(Co2DisplayFormat::formatEditableDecimal).orEmpty()
+    )
   }
 
   // Upgrade #5: Refill Shop Open Days & Reconnect Leak Checklist
@@ -108,38 +114,37 @@ fun InitialCylinderSetupDialog(
   var checkNutTight by remember { mutableStateOf(false) }
   var checkSoapTest by remember { mutableStateOf(false) }
 
-  val tareGrams = Co2PhysicsEngine.parseDecimalInput(tareWeightText)
-  val grossGrams = Co2PhysicsEngine.parseDecimalInput(fullGrossText)
-  val parsedRegGrams = Co2PhysicsEngine.parseDecimalInput(regulatorWeightText)
-  val isRegValid = !includeRegulator || (parsedRegGrams != null && parsedRegGrams >= 0.0)
-  val regGrams = if (includeRegulator) (parsedRegGrams ?: 0.0).coerceAtLeast(0.0) else 0.0
-  val effectiveTare = (tareGrams ?: 0.0) + regGrams
+  val validation = Co2InputValidator.validateSetupInputs(
+    tareWeightText = tareWeightText,
+    fullGrossText = fullGrossText,
+    includeRegulator = includeRegulator,
+    regulatorWeightText = regulatorWeightText,
+    workingPressureText = workingPressureText,
+    pressureUnit = pressureUnit,
+    elevationText = elevationText,
+    startHourText = startHourText,
+    startMinText = startMinText,
+    endHourText = endHourText,
+    endMinText = endMinText,
+    startingBpsText = startingBpsText,
+    dangerThresholdText = dangerThresholdText,
+    leadTimeDaysText = leadTimeDaysText,
+    refillCostText = refillCostText,
+    fallbackStartMinutes = currentConfig?.solenoidStartMinutes ?: (10 * 60 + 30),
+    fallbackEndMinutes = currentConfig?.solenoidEndMinutes ?: (18 * 60)
+  )
 
-  val parsedWorkingPressure = Co2PhysicsEngine.parseDecimalInput(workingPressureText)
-  val isPressureValid = parsedWorkingPressure != null && parsedWorkingPressure >= 0.0
-  val parsedBps = Co2PhysicsEngine.parseDecimalInput(startingBpsText)
-  val isBpsValid = parsedBps != null && parsedBps >= 0.0
-  val parsedDangerPct = Co2PhysicsEngine.parseDecimalInput(dangerThresholdText)
-  val isDangerValid = parsedDangerPct != null && parsedDangerPct in 0.0..95.0
-  val parsedLeadDays = leadTimeDaysText.trim().toIntOrNull()
-  val isLeadValid = parsedLeadDays != null && parsedLeadDays in 0..365
-  val parsedCost = if (refillCostText.isBlank()) null else Co2PhysicsEngine.parseDecimalInput(refillCostText)
-  val isCostValid = refillCostText.isBlank() || (parsedCost != null && parsedCost >= 0.0)
+  val isValid = validation.isValid
+  val effectiveTare = validation.effectiveTareGrams
+  val calculatedNetCo2 = validation.netCo2Grams
 
-  val isTareValid = tareGrams != null && tareGrams > 0.0
-  val isGrossValid = grossGrams != null && grossGrams > effectiveTare
-  val isValid = isTareValid && isGrossValid && isRegValid && isPressureValid && isBpsValid && isDangerValid && isLeadValid && isCostValid
-  val calculatedNetCo2 = if (isTareValid && isGrossValid) (grossGrams - effectiveTare).coerceAtLeast(0.0) else 0.0
-
-  val elevationMeters = Co2PhysicsEngine.parseDecimalInput(elevationText) ?: 0.0
+  val elevationMeters = validation.elevationMeters?.takeIf {
+    it in Co2InputValidator.MIN_ELEVATION_METERS..Co2InputValidator.MAX_ELEVATION_METERS
+  } ?: 0.0
   val calculatedAtmPressureKpa = Co2PhysicsEngine.calculateAtmosphericPressureKpa(elevationMeters)
 
-  val sH = (startHourText.trim().toIntOrNull() ?: curStartH).coerceIn(0, 23)
-  val sM = (startMinText.trim().toIntOrNull() ?: curStartM).coerceIn(0, 59)
-  val eH = (endHourText.trim().toIntOrNull() ?: curEndH).coerceIn(0, 23)
-  val eM = (endMinText.trim().toIntOrNull() ?: curEndM).coerceIn(0, 59)
-  val startTotalMinutes = sH * 60 + sM
-  val endTotalMinutes = eH * 60 + eM
+  val startTotalMinutes = validation.schedule.startTotalMinutes
+  val endTotalMinutes = validation.schedule.endTotalMinutes
   val activeHoursPerDay = Co2PhysicsEngine.calculateActiveSolenoidHoursPerDay(startTotalMinutes, endTotalMinutes)
 
   val sheetTitle = when {
@@ -205,52 +210,33 @@ fun InitialCylinderSetupDialog(
         modifier = Modifier.fillMaxWidth()
       )
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-      ) {
-        OutlinedTextField(
-          value = tareWeightText,
-          onValueChange = { tareWeightText = it },
-          label = { Text("Tare Weight (g)") },
-          placeholder = { Text("3350") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-          singleLine = true,
-          isError = tareWeightText.isNotBlank() && !isTareValid,
-          shape = RoundedCornerShape(Radius.md),
-          colors = aquaTextFieldColors(PearlEmerald),
-          modifier = Modifier.weight(1f)
-        )
-        OutlinedTextField(
-          value = fullGrossText,
-          onValueChange = { fullGrossText = it },
-          label = { Text("Full Gross (g)") },
-          placeholder = { Text("4850") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-          singleLine = true,
-          isError = fullGrossText.isNotBlank() && !isGrossValid,
-          shape = RoundedCornerShape(Radius.md),
-          colors = aquaTextFieldColors(PearlEmerald),
-          modifier = Modifier.weight(1f)
-        )
-      }
-
-      if (tareWeightText.isNotBlank() && !isTareValid) {
-        Text(
-          text = "Tare weight must be greater than 0g.",
-          style = AquaTextStyles.caption,
-          color = DropCheckerCoral
-        )
-      } else if (fullGrossText.isNotBlank() && !isGrossValid) {
-        Text(
-          text = "Full gross weight must exceed tare (${effectiveTare.roundToInt()}g).",
-          style = AquaTextStyles.caption,
-          color = DropCheckerCoral
-        )
-      }
+      OutlinedTextField(
+        value = tareWeightText,
+        onValueChange = { tareWeightText = it },
+        label = { Text("Tare Weight (g)") },
+        placeholder = { Text("e.g. 3350") },
+        supportingText = {
+          Text(
+            text = validation.tareErrorMessage
+              ?: "Empty bottle alone — no gas, no regulator (often stamped on neck).",
+            style = AquaTextStyles.caption,
+            color = if (validation.tareErrorMessage != null) DropCheckerCoral else InkSecondary
+          )
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        singleLine = true,
+        isError = validation.tareErrorMessage != null,
+        shape = RoundedCornerShape(Radius.md),
+        colors = aquaTextFieldColors(PearlEmerald),
+        modifier = Modifier.fillMaxWidth()
+      )
 
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(Radius.sm))
+          .clickable { includeRegulator = !includeRegulator }
+          .padding(vertical = Spacing.xxs),
         verticalAlignment = Alignment.CenterVertically
       ) {
         Checkbox(
@@ -262,47 +248,154 @@ fun InitialCylinderSetupDialog(
             uncheckedColor = StarphireRimBright
           )
         )
-        Text(
-          text = "Weighed with regulator attached",
-          style = AquaTextStyles.bodySm,
-          color = InkPrimary
-        )
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Weighed with regulator attached",
+            style = AquaTextStyles.bodySm,
+            fontWeight = FontWeight.Medium,
+            color = InkPrimary
+          )
+          Text(
+            text = "Adds Regulator Weight to Tare Weight so Net CO2 and future scale check-ins stay accurate.",
+            style = AquaTextStyles.caption,
+            color = InkSecondary
+          )
+        }
       }
 
       if (includeRegulator) {
         OutlinedTextField(
           value = regulatorWeightText,
           onValueChange = { regulatorWeightText = it },
-          label = { Text("Regulator Weight (grams)") },
+          label = { Text("Regulator Weight (g)") },
+          placeholder = { Text("e.g. 600") },
+          supportingText = {
+            Text(
+              text = validation.regulatorErrorMessage
+                ?: "Added to Tare Weight so Net CO2 and future scale check-ins stay accurate.",
+              style = AquaTextStyles.caption,
+              color = if (validation.regulatorErrorMessage != null) DropCheckerCoral else InkSecondary
+            )
+          },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
-          isError = regulatorWeightText.isNotBlank() && !isRegValid,
+          isError = validation.isRegulatorError,
           shape = RoundedCornerShape(Radius.md),
           colors = aquaTextFieldColors(PearlEmerald),
           modifier = Modifier.fillMaxWidth()
         )
       }
 
+      OutlinedTextField(
+        value = fullGrossText,
+        onValueChange = { fullGrossText = it },
+        label = {
+          Text(
+            if (includeRegulator) {
+              "Full Gross Weight (g) — With Regulator"
+            } else {
+              "Full Gross Weight (g) — Bottle + Gas"
+            }
+          )
+        },
+        placeholder = { Text(if (includeRegulator) "e.g. 5450" else "e.g. 4850") },
+        supportingText = {
+          Text(
+            text = validation.grossErrorMessage ?: if (includeRegulator) {
+              "Full bottle with gas AND regulator attached on the scale."
+            } else {
+              "Full bottle with gas only (no regulator attached)."
+            },
+            style = AquaTextStyles.caption,
+            color = if (validation.grossErrorMessage != null) DropCheckerCoral else InkSecondary
+          )
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        singleLine = true,
+        isError = validation.grossErrorMessage != null,
+        shape = RoundedCornerShape(Radius.md),
+        colors = aquaTextFieldColors(PearlEmerald),
+        modifier = Modifier.fillMaxWidth()
+      )
+
       GlassInsetWell(
         modifier = Modifier.fillMaxWidth(),
         borderColor = PearlEmerald.copy(alpha = AlphaTokens.rimMedium),
         contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm)
       ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Text(
-            text = "NET CO2 FILL MASS",
-            style = AquaTextStyles.monoMicro,
-            color = InkSecondary
-          )
-          Text(
-            text = String.format(Locale.US, "%,dg CO2", calculatedNetCo2.roundToInt()),
-            style = AquaTextStyles.monoLarge,
-            color = PearlEmerald
-          )
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = "NET CO2 FILL MASS",
+              style = AquaTextStyles.monoMicro,
+              color = InkSecondary
+            )
+            Text(
+              text = if (validation.isGrossValid) {
+                String.format(Locale.US, "%,dg CO2", calculatedNetCo2.roundToInt())
+              } else {
+                "-- g CO2"
+              },
+              style = AquaTextStyles.monoLarge,
+              color = if (validation.isGrossValid) PearlEmerald else InkTertiary
+            )
+          }
+          if (includeRegulator) {
+            if (validation.isTareValid && !validation.isRegulatorError) {
+              Text(
+                text = String.format(
+                  Locale.US,
+                  "Empty Base: Tare %,dg + Regulator %,dg = %,dg",
+                  (validation.tareGrams ?: 0.0).roundToInt(),
+                  validation.effectiveRegulatorGrams.roundToInt(),
+                  effectiveTare.roundToInt()
+                ),
+                style = AquaTextStyles.caption,
+                color = InkSecondary
+              )
+            }
+            if (validation.isGrossValid) {
+              Text(
+                text = String.format(
+                  Locale.US,
+                  "Net CO2: Full Gross %,dg − Empty Base %,dg = %,dg",
+                  (validation.fullGrossGrams ?: 0.0).roundToInt(),
+                  effectiveTare.roundToInt(),
+                  calculatedNetCo2.roundToInt()
+                ),
+                style = AquaTextStyles.caption,
+                color = InkPrimary
+              )
+            }
+            Text(
+              text = "Weigh with regulator attached on all future scale check-ins.",
+              style = AquaTextStyles.caption,
+              color = StarphireCyan
+            )
+          } else {
+            if (validation.isGrossValid) {
+              Text(
+                text = String.format(
+                  Locale.US,
+                  "Net CO2: Full Gross %,dg − Empty Tare %,dg = %,dg",
+                  (validation.fullGrossGrams ?: 0.0).roundToInt(),
+                  effectiveTare.roundToInt(),
+                  calculatedNetCo2.roundToInt()
+                ),
+                style = AquaTextStyles.caption,
+                color = InkPrimary
+              )
+            }
+            Text(
+              text = "Weigh bare bottle (no regulator) on future scale check-ins.",
+              style = AquaTextStyles.caption,
+              color = InkSecondary
+            )
+          }
         }
       }
 
@@ -355,11 +448,18 @@ fun InitialCylinderSetupDialog(
         placeholder = { Text("e.g. 150 (tracks monthly cost in archive)") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
-        isError = !isCostValid,
+        isError = !validation.isCostValid,
         shape = RoundedCornerShape(Radius.md),
         colors = aquaTextFieldColors(StarphireCyan),
         modifier = Modifier.fillMaxWidth()
       )
+      if (validation.costErrorMessage != null) {
+        Text(
+          text = validation.costErrorMessage,
+          style = AquaTextStyles.caption,
+          color = DropCheckerCoral
+        )
+      }
 
       Spacer(modifier = Modifier.height(Spacing.xs))
 
@@ -377,7 +477,7 @@ fun InitialCylinderSetupDialog(
           label = { Text("Working Pressure") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
-          isError = workingPressureText.isNotBlank() && !isPressureValid,
+          isError = workingPressureText.isNotBlank() && !validation.isPressureValid,
           shape = RoundedCornerShape(Radius.md),
           colors = aquaTextFieldColors(StarphireCyan),
           modifier = Modifier.weight(1.2f)
@@ -402,6 +502,13 @@ fun InitialCylinderSetupDialog(
             modifier = Modifier.weight(1f)
           )
         }
+      }
+      if (validation.pressureErrorMessage != null) {
+        Text(
+          text = validation.pressureErrorMessage,
+          style = AquaTextStyles.caption,
+          color = DropCheckerCoral
+        )
       }
 
       Row(
@@ -444,6 +551,7 @@ fun InitialCylinderSetupDialog(
           label = { Text("Elevation (m)") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
+          isError = elevationText.isNotBlank() && !validation.isElevationValid,
           shape = RoundedCornerShape(Radius.md),
           colors = aquaTextFieldColors(StarphireCyan),
           modifier = Modifier.weight(1f)
@@ -471,6 +579,13 @@ fun InitialCylinderSetupDialog(
           Text("1700m", style = AquaTextStyles.monoCaption)
         }
       }
+      if (validation.elevationErrorMessage != null) {
+        Text(
+          text = validation.elevationErrorMessage,
+          style = AquaTextStyles.caption,
+          color = DropCheckerCoral
+        )
+      }
 
       Spacer(modifier = Modifier.height(Spacing.xs))
 
@@ -491,6 +606,7 @@ fun InitialCylinderSetupDialog(
           label = { Text("ON Hr") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           singleLine = true,
+          isError = validation.schedule.isStartHourError,
           shape = RoundedCornerShape(Radius.md),
           colors = aquaTextFieldColors(PearlEmerald),
           modifier = Modifier.weight(1f)
@@ -501,6 +617,7 @@ fun InitialCylinderSetupDialog(
           label = { Text("ON Min") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           singleLine = true,
+          isError = validation.schedule.isStartMinuteError,
           shape = RoundedCornerShape(Radius.md),
           colors = aquaTextFieldColors(PearlEmerald),
           modifier = Modifier.weight(1f)
@@ -511,6 +628,7 @@ fun InitialCylinderSetupDialog(
           label = { Text("OFF Hr") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           singleLine = true,
+          isError = validation.schedule.isEndHourError,
           shape = RoundedCornerShape(Radius.md),
           colors = aquaTextFieldColors(PearlEmerald),
           modifier = Modifier.weight(1f)
@@ -521,9 +639,17 @@ fun InitialCylinderSetupDialog(
           label = { Text("OFF Min") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           singleLine = true,
+          isError = validation.schedule.isEndMinuteError,
           shape = RoundedCornerShape(Radius.md),
           colors = aquaTextFieldColors(PearlEmerald),
           modifier = Modifier.weight(1f)
+        )
+      }
+      if (validation.schedule.errorMessage != null) {
+        Text(
+          text = validation.schedule.errorMessage,
+          style = AquaTextStyles.caption,
+          color = DropCheckerCoral
         )
       }
 
@@ -533,11 +659,18 @@ fun InitialCylinderSetupDialog(
         label = { Text("Starting Bubble Rate (BPS)") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
-        isError = startingBpsText.isNotBlank() && !isBpsValid,
+        isError = startingBpsText.isNotBlank() && !validation.isBpsValid,
         shape = RoundedCornerShape(Radius.md),
         colors = aquaTextFieldColors(PearlEmerald),
         modifier = Modifier.fillMaxWidth()
       )
+      if (validation.bpsErrorMessage != null) {
+        Text(
+          text = validation.bpsErrorMessage,
+          style = AquaTextStyles.caption,
+          color = DropCheckerCoral
+        )
+      }
 
       Spacer(modifier = Modifier.height(Spacing.xs))
 
@@ -554,7 +687,7 @@ fun InitialCylinderSetupDialog(
           label = { Text("Danger Cutoff (%)") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
-          isError = dangerThresholdText.isNotBlank() && !isDangerValid,
+          isError = dangerThresholdText.isNotBlank() && !validation.isDangerValid,
           shape = RoundedCornerShape(Radius.md),
           colors = aquaTextFieldColors(DropCheckerAmber),
           modifier = Modifier.weight(1f)
@@ -565,16 +698,16 @@ fun InitialCylinderSetupDialog(
           label = { Text("Alert Lead (Days)") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           singleLine = true,
-          isError = leadTimeDaysText.isNotBlank() && !isLeadValid,
+          isError = leadTimeDaysText.isNotBlank() && !validation.isLeadValid,
           shape = RoundedCornerShape(Radius.md),
           colors = aquaTextFieldColors(DropCheckerAmber),
           modifier = Modifier.weight(1f)
         )
       }
 
-      if (!isDangerValid || !isLeadValid) {
+      if (validation.dangerOrLeadErrorMessage != null) {
         Text(
-          text = "Danger cutoff must be 0–95% and alert lead time must be 0–365 days.",
+          text = validation.dangerOrLeadErrorMessage,
           style = AquaTextStyles.caption,
           color = DropCheckerCoral
         )
@@ -661,25 +794,31 @@ fun InitialCylinderSetupDialog(
     Spacer(modifier = Modifier.height(Spacing.md))
 
     val buildConfig: () -> CylinderConfig? = {
-      if (isValid) {
+      val tare = validation.tareGrams
+      val gross = validation.fullGrossGrams
+      val pressure = validation.workingPressure
+      val bps = validation.startingBps
+      val dangerPct = validation.dangerPercent
+      val leadDays = validation.leadDays
+      if (validation.isValid && tare != null && gross != null && pressure != null && bps != null && dangerPct != null && leadDays != null) {
         val cleanName = cylinderNameText.trim().ifBlank { "Primary CO2 Cylinder" }
         CylinderConfig(
           id = if (isAddBottleMode) 0L else (currentConfig?.id ?: 1L),
           cylinderName = cleanName,
-          tareWeightGrams = tareGrams,
-          fullGrossWeightGrams = grossGrams,
+          tareWeightGrams = tare,
+          fullGrossWeightGrams = gross,
           includeRegulatorWeight = includeRegulator,
-          regulatorWeightGrams = regGrams,
-          workingPressureValue = parsedWorkingPressure,
+          regulatorWeightGrams = validation.effectiveRegulatorGrams,
+          workingPressureValue = pressure,
           workingPressureUnit = pressureUnit,
           fluidType = fluidType,
           elevationMeters = elevationMeters,
           atmosphericPressureKpa = calculatedAtmPressureKpa,
           solenoidStartMinutes = startTotalMinutes,
           solenoidEndMinutes = endTotalMinutes,
-          startingBps = parsedBps,
-          dangerThresholdPercent = parsedDangerPct.coerceIn(0.0, 95.0),
-          notificationLeadTimeDays = parsedLeadDays.coerceIn(0, 365),
+          startingBps = bps,
+          dangerThresholdPercent = dangerPct.coerceIn(0.0, Co2InputValidator.MAX_DANGER_THRESHOLD_PERCENT),
+          notificationLeadTimeDays = leadDays.coerceIn(0, Co2InputValidator.MAX_LEAD_TIME_DAYS),
           setupTimestampMillis = if (isEditSettingsMode && currentConfig != null) {
             currentConfig.setupTimestampMillis
           } else {
@@ -695,7 +834,7 @@ fun InitialCylinderSetupDialog(
           },
           refillShopDaysMask = shopDaysMask,
           refillShopName = shopNameText.trim(),
-          lastRefillCost = parsedCost
+          lastRefillCost = validation.refillCost
         )
       } else {
         null

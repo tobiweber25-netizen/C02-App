@@ -12,9 +12,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import com.aquarium.co2tracker.domain.BottleStatus
+import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.CylinderProjection
 import com.aquarium.co2tracker.ui.theme.*
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun ActiveSettingsSummaryCard(
@@ -76,10 +79,18 @@ fun ActiveSettingsSummaryCard(
           }
         }
 
+        val (pillLabel, pillColor, showPulse) = when {
+          projection.config.bottleStatus == BottleStatus.SPARE_FULL -> Triple("SPARE", StarphireCyan, false)
+          projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> Triple("EMPTY", DropCheckerCoral, false)
+          projection.isPaused -> Triple("PAUSED", DropCheckerAmber, false)
+          !projection.hasActiveBurn -> Triple("0 BPS", DropCheckerAqua, false)
+          isInjectingNow -> Triple("INJECTING", PearlEmerald, true)
+          else -> Triple("OFF-CYCLE", InkTertiary, false)
+        }
         AquaStatusPill(
-          label = if (isInjectingNow) "INJECTING" else "OFF-CYCLE",
-          accentColor = if (isInjectingNow) PearlEmerald else InkTertiary,
-          showPulseDot = isInjectingNow
+          label = pillLabel,
+          accentColor = pillColor,
+          showPulseDot = showPulse
         )
       }
 
@@ -99,7 +110,7 @@ fun ActiveSettingsSummaryCard(
     ) {
       TelemetryTile(
         label = "BUBBLE RATE",
-        value = String.format(Locale.US, "%.1f", projection.currentBps),
+        value = Co2DisplayFormat.formatBps(projection.currentBps),
         unit = "BPS",
         detail = String.format(Locale.US, "%.5fg / bubble", projection.activeGramsPerBubble),
         accentColor = PearlEmerald,
@@ -197,13 +208,13 @@ fun ActiveSettingsSummaryCard(
           verticalAlignment = Alignment.CenterVertically
         ) {
           Text(
-            text = "${projection.config.workingPressureValue} ${projection.config.workingPressureUnit.symbol} · $fluidShortName",
+            text = "${Co2DisplayFormat.formatEditableDecimal(projection.config.workingPressureValue)} ${projection.config.workingPressureUnit.symbol} · $fluidShortName",
             style = AquaTextStyles.monoCaption,
             color = InkSecondary,
             modifier = Modifier.weight(1f)
           )
           Text(
-            text = "${projection.config.elevationMeters.toInt()}m (${projection.config.atmosphericPressureKpa} kPa)",
+            text = "${projection.config.elevationMeters.roundToInt()}m (${projection.config.atmosphericPressureKpa} kPa)",
             style = AquaTextStyles.monoCaption,
             color = InkTertiary
           )

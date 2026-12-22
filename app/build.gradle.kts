@@ -20,8 +20,8 @@ android {
     applicationId = "com.aquarium.co2tracker"
     minSdk = 29
     targetSdk = 36
-    versionCode = 5
-    versionName = "1.0.4"
+    versionCode = 6
+    versionName = "1.0.5"
 
     buildConfigField("String", "GITHUB_REPO_OWNER", "\"${localProperties.getProperty("GITHUB_REPO_OWNER") ?: "tobiweber25-netizen"}\"")
     buildConfigField("String", "GITHUB_REPO_NAME", "\"${localProperties.getProperty("GITHUB_REPO_NAME") ?: "C02-App"}\"")
@@ -53,6 +53,10 @@ android {
     buildConfig = true
     aidl = false
     shaders = false
+  }
+
+  testOptions {
+    unitTests.isIncludeAndroidResources = true
   }
 
   packaging {
@@ -93,6 +97,9 @@ dependencies {
   // Local tests: jUnit, coroutines, Android runner
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.androidx.test.core)
+  testImplementation(libs.robolectric)
+  testImplementation(libs.androidx.work.testing)
 
   // Instrumented tests: jUnit rules and runners
   androidTestImplementation(libs.androidx.test.core)

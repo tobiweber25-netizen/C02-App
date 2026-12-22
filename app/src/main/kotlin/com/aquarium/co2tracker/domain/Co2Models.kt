@@ -69,7 +69,11 @@ data class CylinderConfig(
   val lastRefillCost: Double? = null
 ) {
   val isConfigured: Boolean
-    get() = tareWeightGrams > 0.0 && fullGrossWeightGrams > effectiveTareWeightGrams
+    get() = tareWeightGrams.isFinite() &&
+      fullGrossWeightGrams.isFinite() &&
+      (!includeRegulatorWeight || regulatorWeightGrams.isFinite()) &&
+      tareWeightGrams > 0.0 &&
+      fullGrossWeightGrams > effectiveTareWeightGrams
 
   val effectiveTareWeightGrams: Double
     get() = tareWeightGrams.coerceAtLeast(0.0) + if (includeRegulatorWeight) regulatorWeightGrams.coerceAtLeast(0.0) else 0.0
@@ -189,7 +193,7 @@ data class CylinderProjection(
   val alertShiftedForShopDays: Boolean = false
 ) {
   val isBelowDangerThreshold: Boolean
-    get() = remainingCo2Grams <= config.dangerThresholdGrams + 0.01
+    get() = isEmpty || remainingCo2Grams <= config.dangerThresholdGrams + 0.01
 
   val isEmpty: Boolean
     get() = remainingCo2Grams <= 0.5

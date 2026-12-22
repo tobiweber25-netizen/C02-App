@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.aquarium.co2tracker.data.Co2Repository
+import com.aquarium.co2tracker.widget.Co2WidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,22 +20,13 @@ class Co2AlarmReceiver : BroadcastReceiver() {
         val repository = Co2Repository(context)
         val allProjections = repository.getAllProjections()
         Co2AlarmScheduler.evaluateAndNotifyAllActive(context, allProjections)
+        Co2WidgetProvider.refreshAllWidgetsNow(context)
       } catch (_: Exception) {
-        if (intent != null && intent.hasExtra("DEPLETION_MILLIS")) {
-          val remainingGrams = intent.getDoubleExtra("REMAINING_GRAMS", 0.0).coerceAtLeast(0.0)
-          val depletionMillis = intent.getLongExtra("DEPLETION_MILLIS", System.currentTimeMillis())
-          val leadTimeDays = intent.getIntExtra("LEAD_TIME_DAYS", 5)
-
-          Co2AlarmScheduler.showRefillNotification(
-            context = context,
-            remainingGrams = remainingGrams,
-            depletionMillis = depletionMillis,
-            leadTimeDays = leadTimeDays,
-            isUrgentEmpty = remainingGrams <= 0.5 || depletionMillis <= System.currentTimeMillis()
-          )
+        if (intent != null) {
+          Co2AlarmScheduler.showFallbackNotification(context, intent)
         }
       } finally {
-        pendingResult.finish()
+        pendingResult?.finish()
       }
     }
   }

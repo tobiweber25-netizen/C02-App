@@ -3,8 +3,12 @@ package com.aquarium.co2tracker.ui.main
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.aquarium.co2tracker.alarm.AlertStage
 import com.aquarium.co2tracker.alarm.Co2AlarmScheduler
 import com.aquarium.co2tracker.data.Co2Repository
+import com.aquarium.co2tracker.domain.BottleStatus
+import com.aquarium.co2tracker.domain.Co2DisplayFormat
+import com.aquarium.co2tracker.domain.Co2InputValidator
 import com.aquarium.co2tracker.domain.Co2PhysicsEngine
 import com.aquarium.co2tracker.domain.CylinderConfig
 import com.aquarium.co2tracker.domain.CylinderProjection
@@ -12,12 +16,15 @@ import com.aquarium.co2tracker.domain.DropCheckerStatus
 import com.aquarium.co2tracker.domain.LedgerEvent
 import com.aquarium.co2tracker.domain.LedgerEventType
 import com.aquarium.co2tracker.domain.RefillArchiveEntry
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -95,7 +102,16 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
       updated
     }
 
-    Co2AlarmScheduler.scheduleForAllActive(getApplication(), allCylinders)
+    withContext(Dispatchers.IO) {
+      Co2AlarmScheduler.scheduleForAllActive(getApplication(), allCylinders)
+    }
+  }
+
+  fun onNotificationPermissionGranted() {
+    viewModelScope.launch(Dispatchers.IO) {
+      val allCylinders = repository.getAllProjections()
+      Co2AlarmScheduler.evaluateAndNotifyAllActive(getApplication(), allCylinders)
+    }
   }
 
   fun setActiveTab(tab: DashboardTab) {
@@ -114,20 +130,22 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
   fun updateBps(newBps: Double, dropCheckerStatus: DropCheckerStatus? = null) {
     viewModelScope.launch {
       val curProj = repository.refreshProjection() ?: _uiState.value.projection ?: return@launch
-      val safeBps = newBps.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: return@launch
+      val safeBps = newBps.takeIf { it.isFinite() && it in 0.0..Co2InputValidator.MAX_BPS } ?: return@launch
       val eventTs = monotonicTimestamp(curProj)
       val dcNote = dropCheckerStatus?.let { " • Drop checker: ${it.label}" }.orEmpty()
+      val oldBpsLabel = Co2DisplayFormat.formatBps(curProj.currentBps)
+      val newBpsLabel = Co2DisplayFormat.formatBps(safeBps)
       repository.addEvent(
         eventType = LedgerEventType.BPS_CHANGE,
         bps = safeBps,
         solenoidStartMinutes = curProj.currentStartMinutes,
         solenoidEndMinutes = curProj.currentEndMinutes,
-        note = "Adjusted BPS from ${curProj.currentBps} to $safeBps$dcNote",
+        note = "Adjusted BPS from $oldBpsLabel to $newBpsLabel$dcNote",
         timestampMillis = eventTs,
         dropCheckerStatus = dropCheckerStatus
       )
       syncFullState(
-        infoMessage = "Bubble rate updated to $safeBps BPS",
+        infoMessage = "Bubble rate updated to $newBpsLabel BPS",
         closeDialogs = { it.copy(showBpsDialog = false) }
       )
     }
@@ -155,19 +173,22 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
   fun logDowntime(hoursDelta: Double, note: String) {
     viewModelScope.launch {
       val curProj = repository.refreshProjection() ?: _uiState.value.projection ?: return@launch
-      val safeHours = hoursDelta.takeIf { it.isFinite() && it != 0.0 } ?: return@launch
+      val safeHours = hoursDelta.takeIf {
+        it.isFinite() && it != 0.0 && abs(it) <= Co2InputValidator.MAX_DOWNTIME_HOURS_ABS
+      } ?: return@launch
       val eventTs = monotonicTimestamp(curProj)
+      val hoursLabel = Co2DisplayFormat.formatEditableDecimal(safeHours)
       repository.addEvent(
         eventType = LedgerEventType.DOWNTIME_OVERRIDE,
         bps = curProj.currentBps,
         solenoidStartMinutes = curProj.currentStartMinutes,
         solenoidEndMinutes = curProj.currentEndMinutes,
         downtimeHoursDelta = safeHours,
-        note = if (note.isNotBlank()) note else "Runtime override: $safeHours hrs",
+        note = if (note.isNotBlank()) note else "Runtime override: $hoursLabel hrs",
         timestampMillis = eventTs
       )
       syncFullState(
-        infoMessage = "Logged $safeHours hrs override",
+        infoMessage = "Logged $hoursLabel hrs override",
         closeDialogs = { it.copy(showDowntimeDialog = false) }
       )
     }
@@ -175,7 +196,16 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
 
   fun toggleLivePause() {
     viewModelScope.launch {
-      val (_, message) = repository.toggleLivePause()
+      val (updated, message) = repository.toggleLivePause()
+      if (updated != null && !updated.isPaused) {
+        withContext(Dispatchers.IO) {
+          Co2AlarmScheduler.dismissStageNotification(
+            getApplication(),
+            AlertStage.PAUSED_REMINDER,
+            updated.config.id
+          )
+        }
+      }
       syncFullState(infoMessage = message)
     }
   }
@@ -183,7 +213,9 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
   fun logScaleCalibration(currentScaleWeightGrams: Double) {
     viewModelScope.launch {
       val curProj = repository.refreshProjection() ?: _uiState.value.projection ?: return@launch
-      val safeWeight = currentScaleWeightGrams.takeIf { it.isFinite() && it >= 0.0 } ?: return@launch
+      val safeWeight = currentScaleWeightGrams.takeIf {
+        it.isFinite() && it in 0.0..Co2InputValidator.MAX_FULL_GROSS_WEIGHT_GRAMS
+      } ?: return@launch
       val eventTs = monotonicTimestamp(curProj)
       val updatedProjection = repository.addEvent(
         eventType = LedgerEventType.SCALE_CALIBRATION,
@@ -194,6 +226,15 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
         note = "Scale check-in: ${safeWeight.roundToInt()}g",
         timestampMillis = eventTs
       )
+      if (updatedProjection?.isScaleCalibrated == true) {
+        withContext(Dispatchers.IO) {
+          Co2AlarmScheduler.dismissStageNotification(
+            getApplication(),
+            AlertStage.CHECK_IN,
+            updatedProjection.config.id
+          )
+        }
+      }
       val latestFeedback = updatedProjection?.latestCalibrationFeedback
       val feedbackMsg = when {
         updatedProjection?.possibleLeakDetected == true ->
@@ -225,6 +266,7 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
       } else {
         updatedConfig
       }
+      if (!preservedConfig.isConfigured) return@launch
       repository.saveConfig(preservedConfig)
       syncFullState(
         infoMessage = "Cylinder settings updated (history preserved)",
@@ -235,8 +277,13 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
 
   fun resetOrSetupCylinder(config: CylinderConfig) {
     viewModelScope.launch {
+      if (!config.isConfigured) return@launch
       val existing = repository.getConfig()
-      Co2AlarmScheduler.clearDeliveryState(getApplication(), existing?.id ?: config.id)
+      val targetId = existing?.id ?: config.id
+      withContext(Dispatchers.IO) {
+        Co2AlarmScheduler.clearDeliveryState(getApplication(), targetId)
+        Co2AlarmScheduler.dismissNotificationsForCylinder(getApplication(), targetId)
+      }
       repository.resetCylinder(config, archivePrevious = true)
       val carriedNote = if (config.carriedGramsPerBubble != null) " (calibration carried over)" else ""
       syncFullState(
@@ -248,6 +295,7 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
 
   fun addNewCylinder(config: CylinderConfig, selectImmediately: Boolean = true) {
     viewModelScope.launch {
+      if (!config.isConfigured) return@launch
       repository.addNewCylinder(config, selectImmediately = selectImmediately)
       syncFullState(
         infoMessage = "Added '${config.cylinderName}' (${config.bottleStatus.label})",
@@ -268,8 +316,20 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
 
   fun swapToSpareBottle(spareCylinderId: Long, carryCalibration: Boolean = true) {
     viewModelScope.launch {
-      Co2AlarmScheduler.clearDeliveryState(getApplication(), spareCylinderId)
+      val allBefore = repository.getAllConfigs()
+      val outgoingId = (allBefore.firstOrNull { it.isSelected && it.bottleStatus == BottleStatus.ACTIVE }
+        ?: allBefore.singleOrNull { it.bottleStatus == BottleStatus.ACTIVE })?.id
       val swapped = repository.swapToSpareBottle(spareCylinderId, carryCalibrationFromCurrent = carryCalibration)
+      withContext(Dispatchers.IO) {
+        if (outgoingId != null && outgoingId != spareCylinderId) {
+          Co2AlarmScheduler.clearDeliveryState(getApplication(), outgoingId)
+          Co2AlarmScheduler.dismissNotificationsForCylinder(getApplication(), outgoingId)
+        }
+        if (swapped != null) {
+          Co2AlarmScheduler.clearDeliveryState(getApplication(), spareCylinderId)
+          Co2AlarmScheduler.dismissNotificationsForCylinder(getApplication(), spareCylinderId)
+        }
+      }
       syncFullState(
         infoMessage = swapped?.let { "Swapped in ${it.config.cylinderName} • previous bottle marked Needs Refill" },
         closeDialogs = { it.copy(showBottleFleetSheet = false) }
@@ -279,6 +339,10 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
 
   fun markSpareRefilled(cylinderId: Long, newFullGrossGrams: Double? = null, refillCost: Double? = null) {
     viewModelScope.launch {
+      withContext(Dispatchers.IO) {
+        Co2AlarmScheduler.clearDeliveryState(getApplication(), cylinderId)
+        Co2AlarmScheduler.dismissNotificationsForCylinder(getApplication(), cylinderId)
+      }
       repository.markBottleRefilledAsSpare(cylinderId, newFullGrossGrams, refillCost)
       syncFullState(infoMessage = "Spare bottle marked full & ready")
     }
@@ -286,7 +350,10 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
 
   fun deleteCylinder(cylinderId: Long) {
     viewModelScope.launch {
-      Co2AlarmScheduler.clearDeliveryState(getApplication(), cylinderId)
+      withContext(Dispatchers.IO) {
+        Co2AlarmScheduler.clearDeliveryState(getApplication(), cylinderId)
+        Co2AlarmScheduler.dismissNotificationsForCylinder(getApplication(), cylinderId)
+      }
       repository.deleteCylinder(cylinderId)
       syncFullState(infoMessage = "Bottle removed from fleet")
     }
@@ -314,8 +381,18 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
       }
       return
     }
-    Co2AlarmScheduler.triggerTestNotification(app)
-    _uiState.update { it.copy(infoMessage = "Test notification sent") }
+    if (Co2AlarmScheduler.isAlertChannelMuted(app)) {
+      _uiState.update {
+        it.copy(infoMessage = "The CO2 Refill Warning Alerts channel is muted—turn it back on in Settings.")
+      }
+      return
+    }
+    val sent = Co2AlarmScheduler.triggerTestNotification(app)
+    _uiState.update {
+      it.copy(
+        infoMessage = if (sent) "Test notification sent" else "Unable to deliver notification—check Android alert permissions."
+      )
+    }
   }
 
   private fun sortEventsForHistory(events: List<LedgerEvent>): List<LedgerEvent> =

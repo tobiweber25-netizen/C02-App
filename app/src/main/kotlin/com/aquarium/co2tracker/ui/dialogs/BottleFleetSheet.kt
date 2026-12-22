@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import com.aquarium.co2tracker.domain.BottleStatus
+import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.CylinderProjection
 import com.aquarium.co2tracker.ui.components.*
 import com.aquarium.co2tracker.ui.theme.*
@@ -28,7 +29,14 @@ fun BottleFleetSheet(
   onDeleteCylinder: (Long) -> Unit,
   onAddNewBottle: () -> Unit
 ) {
-  var carryCalibrationOnSwap by remember { mutableStateOf(activeProjection?.isScaleCalibrated == true) }
+  val outgoingActive = when {
+    activeProjection?.config?.bottleStatus == BottleStatus.ACTIVE -> activeProjection
+    else -> allCylinders.singleOrNull { it.config.bottleStatus == BottleStatus.ACTIVE }
+  }
+  val canCarryCalibration = outgoingActive?.isScaleCalibrated == true && !outgoingActive.possibleLeakDetected
+  var carryCalibrationOnSwap by remember(outgoingActive?.config?.id, canCarryCalibration) {
+    mutableStateOf(canCarryCalibration)
+  }
   var bottleToDelete by remember { mutableStateOf<CylinderProjection?>(null) }
 
   if (bottleToDelete != null) {
@@ -100,7 +108,7 @@ fun BottleFleetSheet(
         }
       }
 
-      if (hasSpareReady && activeProjection?.isScaleCalibrated == true) {
+      if (hasSpareReady && canCarryCalibration) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically
@@ -153,11 +161,12 @@ fun BottleFleetSheet(
               Text(
                 text = String.format(
                   Locale.US,
-                  "Tare %,dg • %,dg / %,dg CO2 (%d%%)",
+                  "%s %,dg • %,dg / %,dg CO2 (%s%%)",
+                  if (item.config.includeRegulatorWeight && item.config.regulatorWeightGrams > 0.0) "Tare+Reg" else "Tare",
                   item.config.effectiveTareWeightGrams.roundToInt(),
                   item.remainingCo2Grams.roundToInt(),
                   item.config.initialNetCo2Grams.roundToInt(),
-                  item.remainingTotalPercent.roundToInt()
+                  Co2DisplayFormat.formatRemainingPercent(item)
                 ),
                 style = AquaTextStyles.monoCaption,
                 color = InkSecondary

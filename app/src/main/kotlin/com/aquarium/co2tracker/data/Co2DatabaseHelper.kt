@@ -8,6 +8,12 @@ import com.aquarium.co2tracker.domain.CylinderConfig
 
 class Co2DatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
 
+  override fun onConfigure(db: SQLiteDatabase) {
+    super.onConfigure(db)
+    db.enableWriteAheadLogging()
+    db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
+  }
+
   override fun onCreate(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -59,6 +65,13 @@ class Co2DatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
     )
 
     createRefillArchiveTable(db)
+    createIndexes(db)
+  }
+
+  private fun createIndexes(db: SQLiteDatabase) {
+    db.execSQL(
+      "CREATE INDEX IF NOT EXISTS idx_ledger_cylinder_ts ON ledger_events(cylinder_id, timestamp_millis, id)"
+    )
   }
 
   private fun createRefillArchiveTable(db: SQLiteDatabase) {
@@ -105,6 +118,30 @@ class Co2DatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
 
       createRefillArchiveTable(db)
     }
+
+    if (oldVersion < 4) {
+      createIndexes(db)
+      // Remove orphaned ledger events pointing to deleted cylinders
+      db.execSQL("DELETE FROM ledger_events WHERE cylinder_id NOT IN (SELECT id FROM cylinder_config)")
+      // Ensure refill shop days mask is never empty (0)
+      db.execSQL("UPDATE cylinder_config SET refill_shop_days_mask = ${CylinderConfig.ALL_DAYS_MASK} WHERE refill_shop_days_mask = 0")
+      // Clear stale pause timestamps on idle bottles
+      db.execSQL("UPDATE cylinder_config SET paused_since_millis = NULL WHERE bottle_status != '${BottleStatus.ACTIVE.name}'")
+      // Ensure at most one selected row (keep lowest id) and at least one if any row exists
+      db.rawQuery("SELECT id FROM cylinder_config WHERE is_selected = 1 ORDER BY id ASC", null).use { cursor ->
+        if (cursor.moveToFirst()) {
+          val keepId = cursor.getLong(0)
+          db.execSQL("UPDATE cylinder_config SET is_selected = 0 WHERE id != ?", arrayOf(keepId))
+        } else {
+          db.rawQuery("SELECT id FROM cylinder_config ORDER BY id ASC LIMIT 1", null).use { anyCursor ->
+            if (anyCursor.moveToFirst()) {
+              val firstId = anyCursor.getLong(0)
+              db.execSQL("UPDATE cylinder_config SET is_selected = 1 WHERE id = ?", arrayOf(firstId))
+            }
+          }
+        }
+      }
+    }
   }
 
   private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, definition: String) {
@@ -122,6 +159,22 @@ class Co2DatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_N
 
   companion object {
     const val DATABASE_NAME = "co2_tracker.db"
-    const val DATABASE_VERSION = 3
+    const val DATABASE_VERSION = 4
+
+    @Volatile
+    private var instance: Co2DatabaseHelper? = null
+
+    fun getInstance(context: Context): Co2DatabaseHelper {
+      return instance ?: synchronized(this) {
+        instance ?: Co2DatabaseHelper(context.applicationContext).also { instance = it }
+      }
+    }
+
+    internal fun resetInstanceForTests() {
+      synchronized(this) {
+        instance?.close()
+        instance = null
+      }
+    }
   }
 }

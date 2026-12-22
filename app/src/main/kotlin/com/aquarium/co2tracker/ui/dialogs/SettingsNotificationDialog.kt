@@ -11,10 +11,18 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.aquarium.co2tracker.alarm.Co2AlarmScheduler
 import com.aquarium.co2tracker.domain.CylinderProjection
 import com.aquarium.co2tracker.ui.components.*
@@ -28,21 +36,124 @@ fun SettingsNotificationDialog(
   onCheckForUpdates: (() -> Unit)? = null
 ) {
   val context = LocalContext.current
-  val canExact = Co2AlarmScheduler.canScheduleExactAlarms(context)
-  val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-  val isIgnoringBatteryOptimizations = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-    powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
-  } else {
-    true
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var permissionRefreshTick by remember { mutableIntStateOf(0) }
+
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        permissionRefreshTick++
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
+
+  val appNotificationsEnabled = remember(permissionRefreshTick) {
+    Co2AlarmScheduler.areNotificationsEnabled(context)
+  }
+  val channelMuted = remember(permissionRefreshTick) {
+    appNotificationsEnabled && Co2AlarmScheduler.isAlertChannelMuted(context)
+  }
+  val notificationsEnabled = remember(permissionRefreshTick) {
+    Co2AlarmScheduler.canDeliverNotifications(context)
+  }
+  val canExact = remember(permissionRefreshTick) {
+    Co2AlarmScheduler.canScheduleExactAlarms(context)
+  }
+  val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+  val isIgnoringBatteryOptimizations = remember(permissionRefreshTick) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+    } else {
+      true
+    }
+  }
+  val allHealthy = notificationsEnabled && canExact && isIgnoringBatteryOptimizations
 
   AquaModalSheet(
     title = "Alerts & Device Reliability",
     subtitle = "Notification health check for Android 15+ and Doze Mode",
     iconType = AquaIconType.ALERT_BELL,
-    accentColor = if (canExact && isIgnoringBatteryOptimizations) DropCheckerOptimal else DropCheckerAmber,
+    accentColor = if (allHealthy) DropCheckerOptimal else DropCheckerAmber,
     onDismiss = onDismiss
   ) {
+    val notifAccent = if (notificationsEnabled) DropCheckerOptimal else DropCheckerAmber
+    GlassInsetWell(
+      modifier = Modifier.fillMaxWidth(),
+      borderColor = notifAccent.copy(alpha = AlphaTokens.rimSoft)
+    ) {
+      Column {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text(text = "Notification Permission", style = AquaTextStyles.bodySm, color = InkPrimary)
+          AquaStatusPill(
+            label = when {
+              notificationsEnabled -> "ALLOWED"
+              channelMuted -> "MUTED"
+              else -> "BLOCKED"
+            },
+            accentColor = notifAccent
+          )
+        }
+        Spacer(modifier = Modifier.height(Spacing.xs))
+        Text(
+          text = when {
+            notificationsEnabled -> "Notifications are allowed and ready to alert you."
+            channelMuted -> "The CO2 Refill Warning Alerts channel is muted. Turn it back on in settings."
+            else -> "Android is blocking alerts from this app. Enable notifications so warnings appear."
+          },
+          style = AquaTextStyles.caption,
+          color = InkSecondary
+        )
+      }
+    }
+
+    if (!notificationsEnabled) {
+      Spacer(modifier = Modifier.height(Spacing.sm))
+      OutlinedButton(
+        onClick = {
+          try {
+            val intent = if (channelMuted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+              Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                putExtra(Settings.EXTRA_CHANNEL_ID, Co2AlarmScheduler.CHANNEL_ID)
+              }
+            } else {
+              Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+              }
+            }
+            context.startActivity(intent)
+          } catch (_: Exception) {
+            try {
+              val fallbackNotif = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+              }
+              context.startActivity(fallbackNotif)
+            } catch (_: Exception) {
+              val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${context.packageName}")
+              }
+              context.startActivity(fallback)
+            }
+          }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(Radius.md)
+      ) {
+        Text(
+          text = if (channelMuted) "Unmute Alert Channel" else "Open Notification Settings",
+          style = AquaTextStyles.bodySm
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(Spacing.sm))
+
     val exactAccent = if (canExact) DropCheckerOptimal else DropCheckerAmber
     GlassInsetWell(
       modifier = Modifier.fillMaxWidth(),
