@@ -208,6 +208,11 @@ class Co2AlertPolicyTest {
     assertNull(Co2AlertPolicy.computeNextAlarmPlan(spareProj, AlertDeliveryState(setupTime), setupTime))
     assertNull(Co2AlertPolicy.evaluateDueNotification(spareProj, AlertDeliveryState(setupTime), setupTime))
 
+    val readyCfg = baseConfig(setupTime).copy(bottleStatus = BottleStatus.READY)
+    val readyProj = Co2PhysicsEngine.evaluateLedger(readyCfg, emptyList(), setupTime, fixedZone)
+    assertNull(Co2AlertPolicy.computeNextAlarmPlan(readyProj, AlertDeliveryState(setupTime), setupTime))
+    assertNull(Co2AlertPolicy.evaluateDueNotification(readyProj, AlertDeliveryState(setupTime), setupTime))
+
     val needsRefillCfg = baseConfig(setupTime).copy(bottleStatus = BottleStatus.NEEDS_REFILL)
     val emptyProj = Co2PhysicsEngine.evaluateLedger(needsRefillCfg, emptyList(), setupTime, fixedZone)
     assertNull(Co2AlertPolicy.computeNextAlarmPlan(emptyProj, AlertDeliveryState(setupTime), setupTime))

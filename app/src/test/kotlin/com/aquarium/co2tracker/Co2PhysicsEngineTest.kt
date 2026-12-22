@@ -710,6 +710,12 @@ class Co2PhysicsEngineTest {
     assertEquals(1500.0, spareProj.remainingCo2Grams, 1e-6)
     assertFalse(spareProj.hasActiveBurn)
 
+    val ready = spareFull.copy(bottleStatus = BottleStatus.READY)
+    val readyProj = Co2PhysicsEngine.evaluateLedger(ready, emptyList(), tenDaysLater, fixedZone)
+    assertEquals(1500.0, readyProj.remainingCo2Grams, 1e-6)
+    assertEquals(0.0, readyProj.totalConsumedGrams, 1e-6)
+    assertFalse(readyProj.hasActiveBurn)
+
     val needsRefill = spareFull.copy(bottleStatus = BottleStatus.NEEDS_REFILL)
     val emptyProj = Co2PhysicsEngine.evaluateLedger(needsRefill, emptyList(), tenDaysLater, fixedZone)
     assertEquals(0.0, emptyProj.remainingCo2Grams, 1e-6)

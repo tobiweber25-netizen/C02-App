@@ -157,6 +157,7 @@ fun MainScreen(
     },
     onToggleLivePause = viewModel::toggleLivePause,
     onOpenBottleFleet = { viewModel.showBottleFleetSheet(true) },
+    onActivateReady = { viewModel.showActivateDialog(it) },
     onDeleteEvent = viewModel::deleteEvent,
     onDeleteArchiveEntry = viewModel::deleteArchiveEntry,
     onTriggerTestNotification = viewModel::triggerTestNotification,
@@ -214,8 +215,29 @@ fun MainScreen(
         isEditSettingsMode = false
         isAddBottleMode = true
         viewModel.showSetupDialog(true)
+      },
+      onActivateReady = { id ->
+        viewModel.showBottleFleetSheet(false)
+        viewModel.showActivateDialog(id)
       }
     )
+  }
+
+  val activatingId = uiState.activatingCylinderId
+  if (activatingId != null) {
+    val targetProj = uiState.allCylinders.firstOrNull {
+      it.config.id == activatingId && it.config.bottleStatus == BottleStatus.READY
+    } ?: uiState.projection?.takeIf {
+      it.config.id == activatingId && it.config.bottleStatus == BottleStatus.READY
+    }
+    if (targetProj != null) {
+      BpsUpdateDialog(
+        projection = targetProj,
+        isActivationMode = true,
+        onDismiss = { viewModel.showActivateDialog(null) },
+        onConfirm = { newBps, _ -> viewModel.activateCylinder(targetProj.config.id, newBps) }
+      )
+    }
   }
 
   if (uiState.showSetupDialog) {
@@ -245,7 +267,7 @@ fun MainScreen(
       onConfirm = { newConfig ->
         isAddBottleMode = false
         when {
-          addMode -> viewModel.addNewCylinder(newConfig, selectImmediately = newConfig.bottleStatus == BottleStatus.ACTIVE)
+          addMode -> viewModel.addNewCylinder(newConfig, selectImmediately = newConfig.bottleStatus != BottleStatus.SPARE_FULL)
           editMode -> viewModel.updateCylinderSettings(newConfig)
           else -> viewModel.resetOrSetupCylinder(newConfig)
         }
@@ -312,6 +334,7 @@ internal fun MainScreenContent(
   onShowEditSettingsSheet: () -> Unit = onShowSetupSheet,
   onToggleLivePause: (() -> Unit)? = null,
   onOpenBottleFleet: (() -> Unit)? = null,
+  onActivateReady: ((Long) -> Unit)? = null,
   onDeleteArchiveEntry: ((Long) -> Unit)? = null,
   nowMinuteOfDay: Int = currentLocalMinuteOfDay()
 ) {
@@ -387,7 +410,8 @@ internal fun MainScreenContent(
                     // 2. Refill Horizon & Drop-Checker Status
                     RefillWindowCard(
                       projection = projection,
-                      historicalSealDriftPercent = uiState.historicalSealDriftPercent
+                      historicalSealDriftPercent = uiState.historicalSealDriftPercent,
+                      onActivateClick = onActivateReady?.let { cb -> { cb(projection.config.id) } }
                     )
 
                     // 3. 24-Hour Photoperiod & Burn Telemetry Bento

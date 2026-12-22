@@ -264,6 +264,90 @@ class Co2RepositoryIntegrityTest {
   }
 
   @Test
+  fun readyCylinderHoldsGasAndActivatesCleanlyWithoutDisturbingOtherTanks() = runBlocking {
+    val existingSetup = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(15)
+    val activeTank = repo.addNewCylinder(baseConfig(name = "Existing Active", status = BottleStatus.ACTIVE, setupMillis = existingSetup))
+
+    // Resetting an unconfigured/ready bottle preserves READY with 0g consumed and no archive entry
+    val readySetup = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(5)
+    val readyTarget = repo.addNewCylinder(
+      baseConfig(name = "New Setup Tank", status = BottleStatus.READY, setupMillis = readySetup),
+      selectImmediately = true
+    )
+    val resetReady = repo.resetCylinder(
+      baseConfig(name = "New Setup Tank", status = BottleStatus.READY, setupMillis = readySetup).copy(id = readyTarget.config.id),
+      archivePrevious = true
+    )
+    assertEquals(BottleStatus.READY, resetReady.config.bottleStatus)
+    assertEquals(0.0, resetReady.totalConsumedGrams, 1e-6)
+    assertFalse(resetReady.hasActiveBurn)
+    assertTrue(repo.getRefillArchive().isEmpty())
+
+    // Update solenoid schedule while READY — must be preserved when activating
+    repo.addEvent(
+      LedgerEventType.SCHEDULE_CHANGE,
+      bps = 1.5,
+      solenoidStartMinutes = 9 * 60,
+      solenoidEndMinutes = 17 * 60,
+      timestampMillis = readySetup + TimeUnit.DAYS.toMillis(1)
+    )
+
+    // Activate with custom BPS at a fresh timestamp (slightly in the past so follow-up events are not future-filtered)
+    val activateTs = System.currentTimeMillis() - 10_000L
+    val activated = repo.activateCylinder(readyTarget.config.id, startingBps = 2.2, nowMillis = activateTs)!!
+    assertEquals(BottleStatus.ACTIVE, activated.config.bottleStatus)
+    assertEquals(activateTs, activated.config.setupTimestampMillis)
+    assertEquals(2.2, activated.currentBps, 1e-6)
+    assertEquals(9 * 60, activated.currentStartMinutes)
+    assertEquals(17 * 60, activated.currentEndMinutes)
+    assertEquals(1, repo.getEvents().size)
+    assertEquals(LedgerEventType.SETUP, repo.getEvents().first().eventType)
+    assertEquals(activateTs, repo.getEvents().first().timestampMillis)
+
+    // Existing ACTIVE tank in fleet must remain untouched and ACTIVE
+    val otherAfter = repo.getAllConfigs().first { it.id == activeTank.config.id }
+    assertEquals(BottleStatus.ACTIVE, otherAfter.bottleStatus)
+    assertEquals(existingSetup, otherAfter.setupTimestampMillis)
+
+    // Activate at 0.0 BPS works and allows tuning BPS afterward
+    val zeroBpsReady = repo.addNewCylinder(
+      baseConfig(name = "Zero BPS Ready", status = BottleStatus.READY, setupMillis = readySetup),
+      selectImmediately = true
+    )
+    val zeroActivated = repo.activateCylinder(zeroBpsReady.config.id, startingBps = 0.0, nowMillis = activateTs + 1000L)!!
+    assertEquals(BottleStatus.ACTIVE, zeroActivated.config.bottleStatus)
+    assertEquals(0.0, zeroActivated.currentBps, 1e-6)
+    assertFalse(zeroActivated.hasActiveBurn)
+    repo.addEvent(
+      LedgerEventType.BPS_CHANGE,
+      bps = 1.8,
+      solenoidStartMinutes = zeroActivated.currentStartMinutes,
+      solenoidEndMinutes = zeroActivated.currentEndMinutes,
+      timestampMillis = activateTs + 2000L
+    )
+    val afterTune = repo.refreshProjection()!!
+    assertEquals(1.8, afterTune.currentBps, 1e-6)
+    assertTrue(afterTune.hasActiveBurn)
+
+    // Calling activateCylinder on non-READY bottles (ACTIVE, SPARE_FULL, NEEDS_REFILL) is ignored
+    val spare = repo.addNewCylinder(
+      baseConfig(name = "Spare", status = BottleStatus.SPARE_FULL, setupMillis = readySetup),
+      selectImmediately = false
+    )
+    val refill = repo.addNewCylinder(
+      baseConfig(name = "Empty", status = BottleStatus.NEEDS_REFILL, setupMillis = readySetup),
+      selectImmediately = false
+    )
+    repo.activateCylinder(activeTank.config.id, startingBps = 9.0, nowMillis = activateTs + 5000L)
+    repo.activateCylinder(spare.config.id, startingBps = 9.0, nowMillis = activateTs + 5000L)
+    repo.activateCylinder(refill.config.id, startingBps = 9.0, nowMillis = activateTs + 5000L)
+    val allFinal = repo.getAllConfigs()
+    assertEquals(1.5, allFinal.first { it.id == activeTank.config.id }.startingBps, 1e-6)
+    assertEquals(BottleStatus.SPARE_FULL, allFinal.first { it.id == spare.config.id }.bottleStatus)
+    assertEquals(BottleStatus.NEEDS_REFILL, allFinal.first { it.id == refill.config.id }.bottleStatus)
+  }
+
+  @Test
   fun corruptSqliteRowsAndV2ToV4MigrationRecoverCleanly() = runBlocking {
     // Manually create a v2 database, insert a cylinder + event, then upgrade via Co2DatabaseHelper (v4)
     Co2DatabaseHelper.resetInstanceForTests()

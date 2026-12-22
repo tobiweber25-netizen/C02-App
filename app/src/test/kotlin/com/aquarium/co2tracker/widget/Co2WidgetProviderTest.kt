@@ -160,6 +160,16 @@ class Co2WidgetProviderTest {
     assertEquals("Ready to swap", spare.emptyLabel)
     assertFalse(spare.showPauseButton)
 
+    // 9b. Ready to activate
+    val readyProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setup, status = BottleStatus.READY), emptyList(), setup, zone)
+    val ready = Co2WidgetProvider.buildWidgetState(readyProj, 12 * 60, dateFmt)
+    assertEquals("READY", ready.badgeText)
+    assertEquals(WidgetTone.CYAN, ready.badgeTone)
+    assertEquals(WidgetTone.CYAN, ready.percentTone)
+    assertEquals("Ready to activate on tank", ready.runwayText)
+    assertEquals("Not active yet", ready.emptyLabel)
+    assertFalse(ready.showPauseButton)
+
     // 10. Needs refill
     val needsRefillProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setup, status = BottleStatus.NEEDS_REFILL), emptyList(), setup, zone)
     val needsRefill = Co2WidgetProvider.buildWidgetState(needsRefillProj, 12 * 60, dateFmt)

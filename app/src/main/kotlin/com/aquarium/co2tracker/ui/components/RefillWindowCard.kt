@@ -2,6 +2,9 @@ package com.aquarium.co2tracker.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -11,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import com.aquarium.co2tracker.domain.BottleStatus
 import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.CylinderProjection
@@ -31,7 +35,8 @@ private data class RefillBannerState(
 fun RefillWindowCard(
   projection: CylinderProjection,
   modifier: Modifier = Modifier,
-  historicalSealDriftPercent: Int? = null
+  historicalSealDriftPercent: Int? = null,
+  onActivateClick: (() -> Unit)? = null
 ) {
   val dateFormatter = SimpleDateFormat("EEE, dd MMM", Locale.getDefault())
   val yearFormatter = SimpleDateFormat("yyyy", Locale.getDefault())
@@ -54,6 +59,12 @@ fun RefillWindowCard(
   val cutoffPercentInt = projection.config.dangerThresholdPercent.roundToInt()
 
   val state = when {
+    projection.config.bottleStatus == BottleStatus.READY -> RefillBannerState(
+      accent = StarphireCyan,
+      headline = "Ready to activate",
+      subtext = "Saved at 100% with no gas tracking yet. Tap Activate once your CO2 system is live on the tank.",
+      reagentTag = "READY"
+    )
     projection.config.bottleStatus == BottleStatus.SPARE_FULL -> RefillBannerState(
       accent = StarphireCyan,
       headline = "Full spare ready",
@@ -165,6 +176,25 @@ fun RefillWindowCard(
           text = state.subtext,
           style = AquaTextStyles.caption,
           color = InkSecondary
+        )
+      }
+    }
+
+    if (projection.config.bottleStatus == BottleStatus.READY && onActivateClick != null) {
+      Spacer(modifier = Modifier.height(Spacing.md))
+      Button(
+        onClick = onActivateClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(Radius.md),
+        colors = ButtonDefaults.buttonColors(
+          containerColor = PearlEmerald,
+          contentColor = OnPearlEmerald
+        )
+      ) {
+        Text(
+          text = "Activate on Tank",
+          style = AquaTextStyles.bodySm,
+          fontWeight = FontWeight.Bold
         )
       }
     }
@@ -361,6 +391,7 @@ fun RefillWindowCard(
           Spacer(modifier = Modifier.height(Spacing.xs))
           Text(
             text = when {
+              projection.config.bottleStatus == BottleStatus.READY -> "Not active"
               projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Spare"
               projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> "Refill"
               projection.hasActiveBurn || projection.isBelowDangerThreshold -> alertDateStr
@@ -372,6 +403,7 @@ fun RefillWindowCard(
           Spacer(modifier = Modifier.height(Spacing.xxs))
           Text(
             text = when {
+              projection.config.bottleStatus == BottleStatus.READY -> "Activate on tank to arm"
               projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Swap onto tank to arm"
               projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> "Mark refilled when full"
               projection.isPaused -> "Paused — resume to arm"
@@ -400,6 +432,7 @@ fun RefillWindowCard(
           Spacer(modifier = Modifier.height(Spacing.xs))
           Text(
             text = when {
+              projection.config.bottleStatus == BottleStatus.READY -> "Standby"
               projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Standby"
               projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> "Empty"
               projection.hasActiveBurn || projection.isBelowDangerThreshold -> "$depletionDateStr $depletionYearStr"
@@ -440,6 +473,7 @@ fun RefillWindowCard(
           Spacer(modifier = Modifier.height(Spacing.xxs))
           Text(
             text = when {
+              projection.config.bottleStatus == BottleStatus.READY -> "Not active (ready to install)"
               projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Not active (full spare)"
               projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> "Now — refill cylinder"
               projection.isPaused -> "Paused (tap Resume)"

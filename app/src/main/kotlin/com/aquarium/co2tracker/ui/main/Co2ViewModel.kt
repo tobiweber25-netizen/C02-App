@@ -49,7 +49,8 @@ data class Co2UiState(
   val allCylinders: List<CylinderProjection> = emptyList(),
   val refillArchive: List<RefillArchiveEntry> = emptyList(),
   val historicalSealDriftPercent: Int? = null,
-  val showBottleFleetSheet: Boolean = false
+  val showBottleFleetSheet: Boolean = false,
+  val activatingCylinderId: Long? = null
 )
 
 class Co2ViewModel(application: Application) : AndroidViewModel(application) {
@@ -125,6 +126,7 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
   fun showSetupDialog(show: Boolean) = _uiState.update { it.copy(showSetupDialog = show) }
   fun showSettingsDialog(show: Boolean) = _uiState.update { it.copy(showSettingsDialog = show) }
   fun showBottleFleetSheet(show: Boolean) = _uiState.update { it.copy(showBottleFleetSheet = show) }
+  fun showActivateDialog(cylinderId: Long?) = _uiState.update { it.copy(activatingCylinderId = cylinderId) }
   fun clearInfoMessage() = _uiState.update { it.copy(infoMessage = null) }
 
   fun updateBps(newBps: Double, dropCheckerStatus: DropCheckerStatus? = null) {
@@ -286,9 +288,38 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
       }
       repository.resetCylinder(config, archivePrevious = true)
       val carriedNote = if (config.carriedGramsPerBubble != null) " (calibration carried over)" else ""
+      val message = if (config.bottleStatus == BottleStatus.READY) {
+        "Cylinder saved (${config.initialNetCo2Grams.roundToInt()}g CO2) — tap Activate when tank is live"
+      } else {
+        "Cylinder initialized with ${config.initialNetCo2Grams.roundToInt()}g net CO2$carriedNote"
+      }
       syncFullState(
-        infoMessage = "Cylinder initialized with ${config.initialNetCo2Grams.roundToInt()}g net CO2$carriedNote",
+        infoMessage = message,
         closeDialogs = { it.copy(showSetupDialog = false) }
+      )
+    }
+  }
+
+  fun activateCylinder(cylinderId: Long, startingBps: Double) {
+    viewModelScope.launch {
+      val safeBps = startingBps.takeIf { it.isFinite() && it in 0.0..Co2InputValidator.MAX_BPS } ?: return@launch
+      withContext(Dispatchers.IO) {
+        Co2AlarmScheduler.clearDeliveryState(getApplication(), cylinderId)
+        Co2AlarmScheduler.dismissNotificationsForCylinder(getApplication(), cylinderId)
+      }
+      val activated = repository.activateCylinder(cylinderId, startingBps = safeBps)
+      val message = if (activated != null && activated.config.bottleStatus == BottleStatus.ACTIVE) {
+        if (safeBps > 0.0) {
+          "Cylinder activated on tank (${Co2DisplayFormat.formatBps(safeBps)} BPS)"
+        } else {
+          "Cylinder activated on tank — set Bubble Rate when ready"
+        }
+      } else {
+        null
+      }
+      syncFullState(
+        infoMessage = message,
+        closeDialogs = { it.copy(activatingCylinderId = null, showBottleFleetSheet = false) }
       )
     }
   }

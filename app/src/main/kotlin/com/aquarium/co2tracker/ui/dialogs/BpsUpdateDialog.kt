@@ -55,7 +55,8 @@ private enum class BpsInputMode(val label: String) {
 fun BpsUpdateDialog(
   projection: CylinderProjection,
   onDismiss: () -> Unit,
-  onConfirm: (Double, DropCheckerStatus?) -> Unit
+  onConfirm: (Double, DropCheckerStatus?) -> Unit,
+  isActivationMode: Boolean = false
 ) {
   var bpsText by remember {
     mutableStateOf(Co2DisplayFormat.formatEditableDecimal(projection.currentBps))
@@ -98,8 +99,12 @@ fun BpsUpdateDialog(
   }
 
   AquaModalSheet(
-    title = "Tune Bubble Rate",
-    subtitle = "Currently ${Co2DisplayFormat.formatBps(projection.currentBps)} BPS. Gas consumed up to this minute is banked automatically.",
+    title = if (isActivationMode) "Activate Cylinder on Tank" else "Tune Bubble Rate",
+    subtitle = if (isActivationMode) {
+      "Starts live tracking from right now. Dial in your bubble rate now, or set 0 and tune it after."
+    } else {
+      "Currently ${Co2DisplayFormat.formatBps(projection.currentBps)} BPS. Gas consumed up to this minute is banked automatically."
+    },
     iconType = AquaIconType.BUBBLE_VALVE,
     accentColor = PearlEmerald,
     onDismiss = onDismiss
@@ -326,7 +331,7 @@ fun BpsUpdateDialog(
 
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
             Text(
-              text = "WHAT-IF RUNWAY PREVIEW",
+              text = if (isActivationMode) "PROJECTED RUNWAY" else "WHAT-IF RUNWAY PREVIEW",
               style = AquaTextStyles.monoMicro,
               color = InkTertiary
             )
@@ -383,7 +388,11 @@ fun BpsUpdateDialog(
                 )
               } else if (currentBps == 0.0) {
                 Text(
-                  text = "Sets tracking to paused (0 BPS)",
+                  text = if (isActivationMode) {
+                    "Activates at 0 BPS — tune bubble rate anytime after"
+                  } else {
+                    "Sets tracking to paused (0 BPS)"
+                  },
                   style = AquaTextStyles.caption,
                   color = StarphireCyan
                 )
@@ -394,32 +403,34 @@ fun BpsUpdateDialog(
       }
 
       // Optional Drop-Checker Tuning Note
-      Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-        Text(
-          text = "DROP CHECKER READING (OPTIONAL)",
-          style = AquaTextStyles.monoMicro,
-          color = InkTertiary
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
-        ) {
-          DropCheckerStatus.entries.forEach { status ->
-            val accent = when (status) {
-              DropCheckerStatus.LOW_BLUE -> DropCheckerAqua
-              DropCheckerStatus.OPTIMAL_GREEN -> DropCheckerOptimal
-              DropCheckerStatus.HIGH_YELLOW -> DropCheckerAmber
+      if (!isActivationMode) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+          Text(
+            text = "DROP CHECKER READING (OPTIONAL)",
+            style = AquaTextStyles.monoMicro,
+            color = InkTertiary
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+          ) {
+            DropCheckerStatus.entries.forEach { status ->
+              val accent = when (status) {
+                DropCheckerStatus.LOW_BLUE -> DropCheckerAqua
+                DropCheckerStatus.OPTIMAL_GREEN -> DropCheckerOptimal
+                DropCheckerStatus.HIGH_YELLOW -> DropCheckerAmber
+              }
+              val selected = selectedDropChecker == status
+              FilterChip(
+                selected = selected,
+                onClick = {
+                  selectedDropChecker = if (selected) null else status
+                },
+                label = { Text(status.shortLabel, style = AquaTextStyles.monoMicro) },
+                colors = aquaChipColors(accent),
+                modifier = Modifier.weight(1f)
+              )
             }
-            val selected = selectedDropChecker == status
-            FilterChip(
-              selected = selected,
-              onClick = {
-                selectedDropChecker = if (selected) null else status
-              },
-              label = { Text(status.shortLabel, style = AquaTextStyles.monoMicro) },
-              colors = aquaChipColors(accent),
-              modifier = Modifier.weight(1f)
-            )
           }
         }
       }
@@ -456,7 +467,7 @@ fun BpsUpdateDialog(
         )
       ) {
         Text(
-          text = "Bank & Update",
+          text = if (isActivationMode) "Activate on Tank" else "Bank & Update",
           style = AquaTextStyles.bodySm,
           fontWeight = FontWeight.Bold
         )

@@ -80,6 +80,7 @@ fun ActiveSettingsSummaryCard(
         }
 
         val (pillLabel, pillColor, showPulse) = when {
+          projection.config.bottleStatus == BottleStatus.READY -> Triple("READY", StarphireCyan, false)
           projection.config.bottleStatus == BottleStatus.SPARE_FULL -> Triple("SPARE", StarphireCyan, false)
           projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> Triple("EMPTY", DropCheckerCoral, false)
           projection.isPaused -> Triple("PAUSED", DropCheckerAmber, false)

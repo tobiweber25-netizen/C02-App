@@ -374,6 +374,7 @@ fun VisualCylinderGauge(
           }
           Text(
             text = when {
+              projection.config.bottleStatus == BottleStatus.READY -> "Ready to install • tap Activate when live"
               projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Full spare ready • tap fleet to swap in"
               projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> "Marked empty • awaiting refill"
               projection.isEmpty -> "Empty • weigh canister now"
@@ -404,6 +405,7 @@ fun VisualCylinderGauge(
           AquaStatusPill(
             label = when {
               projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> "EMPTY"
+              projection.config.bottleStatus == BottleStatus.READY -> "READY"
               projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "SPARE"
               projection.isPaused -> "PAUSED"
               !projection.hasActiveBurn -> "0 BPS"
@@ -413,6 +415,7 @@ fun VisualCylinderGauge(
             },
             accentColor = when {
               projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> DropCheckerCoral
+              projection.config.bottleStatus == BottleStatus.READY -> StarphireCyan
               projection.config.bottleStatus == BottleStatus.SPARE_FULL -> StarphireCyan
               projection.isPaused -> DropCheckerAmber
               !projection.hasActiveBurn -> DropCheckerAqua

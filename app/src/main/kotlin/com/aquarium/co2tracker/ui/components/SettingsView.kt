@@ -189,6 +189,7 @@ fun SettingsView(
       Spacer(modifier = Modifier.height(Spacing.normal))
 
       if (onOpenBottleFleet != null && projection != null) {
+        val readyCount = allCylinders.count { it.config.bottleStatus == BottleStatus.READY }
         val spareCount = allCylinders.count { it.config.bottleStatus == BottleStatus.SPARE_FULL }
         val needsRefillCount = allCylinders.count { it.config.bottleStatus == BottleStatus.NEEDS_REFILL }
         OutlinedButton(
@@ -205,6 +206,7 @@ fun SettingsView(
         ) {
           val fleetLabel = when {
             needsRefillCount > 0 -> "Bottle Fleet (${allCylinders.size}) • $needsRefillCount Needs Refill"
+            readyCount > 0 -> "Bottle Fleet (${allCylinders.size}) • $readyCount Ready to Activate"
             spareCount > 0 -> "Bottle Fleet (${allCylinders.size}) • $spareCount Full Spare Ready"
             else -> "Manage Bottle Fleet & Spares (${allCylinders.size.coerceAtLeast(1)})"
           }

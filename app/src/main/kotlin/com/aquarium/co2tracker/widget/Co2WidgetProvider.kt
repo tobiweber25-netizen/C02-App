@@ -121,6 +121,7 @@ class Co2WidgetProvider : AppWidgetProvider() {
 
       val (badgeText, badgeTone) = when {
         projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> "EMPTY" to WidgetTone.CORAL
+        projection.config.bottleStatus == BottleStatus.READY -> "READY" to WidgetTone.CYAN
         projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "SPARE" to WidgetTone.CYAN
         projection.isPaused -> "PAUSED" to WidgetTone.AMBER
         !projection.hasActiveBurn -> "0 BPS" to WidgetTone.CYAN
@@ -132,6 +133,7 @@ class Co2WidgetProvider : AppWidgetProvider() {
 
       val percentTone = when {
         projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isBelowDangerThreshold || projection.isEmpty -> WidgetTone.CORAL
+        projection.config.bottleStatus == BottleStatus.READY -> WidgetTone.CYAN
         projection.config.bottleStatus == BottleStatus.SPARE_FULL -> WidgetTone.CYAN
         projection.isInRefillWindow || projection.isPaused -> WidgetTone.AMBER
         !projection.hasActiveBurn -> WidgetTone.CYAN
@@ -141,6 +143,7 @@ class Co2WidgetProvider : AppWidgetProvider() {
       val percentText = "${Co2DisplayFormat.formatRemainingPercent(projection)}%"
 
       val runwayText = when {
+        projection.config.bottleStatus == BottleStatus.READY -> "Ready to activate on tank"
         projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Full spare ready to swap"
         projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> "Refill needed now"
         projection.isPaused -> String.format(Locale.US, "Paused • %.1fh missed", projection.pausedMissedSolenoidHours)
@@ -155,6 +158,7 @@ class Co2WidgetProvider : AppWidgetProvider() {
 
       val emptyLabel = when {
         projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> "Empty: Refill"
+        projection.config.bottleStatus == BottleStatus.READY -> "Not active yet"
         projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Ready to swap"
         projection.isEmpty -> "Empty: Now"
         projection.isPaused -> "Empty: Paused"

@@ -196,10 +196,11 @@ class Co2Repository(
       }
 
       val targetId = existing?.id ?: clean.id.coerceAtLeast(1L)
+      val targetStatus = if (clean.bottleStatus == BottleStatus.READY) BottleStatus.READY else BottleStatus.ACTIVE
       finalConfig = sanitizeConfig(
         clean.copy(
           id = targetId,
-          bottleStatus = BottleStatus.ACTIVE,
+          bottleStatus = targetStatus,
           isSelected = true,
           pausedSinceMillis = null
         )
@@ -215,13 +216,62 @@ class Co2Repository(
       db.delete("ledger_events", "cylinder_id = ?", arrayOf(finalConfig.id.toString()))
 
       // Add fresh initial setup event
-      insertSetupEvent(db, finalConfig)
+      val setupNote = if (targetStatus == BottleStatus.READY) {
+        "Cylinder prepared — ready to activate (${finalConfig.initialNetCo2Grams.roundToInt()}g net CO2)"
+      } else {
+        null
+      }
+      insertSetupEvent(db, finalConfig, setupNote)
 
       db.setTransactionSuccessful()
     } finally {
       db.endTransaction()
     }
     refreshProjection() ?: throw IllegalStateException("Failed to calculate projection after cylinder setup")
+  }
+
+  /**
+   * Activates a prepared READY cylinder onto the tank, resetting its start clock to [nowMillis]
+   * while preserving any schedule/BPS tweaks made before activation. Does not touch other bottles.
+   */
+  suspend fun activateCylinder(
+    cylinderId: Long,
+    startingBps: Double? = null,
+    nowMillis: Long = System.currentTimeMillis()
+  ): CylinderProjection? = withContext(ioDispatcher) {
+    val db = dbHelper.writableDatabase
+    db.beginTransaction()
+    try {
+      val target = getConfigByIdInternal(db, cylinderId)
+      if (target != null && target.bottleStatus == BottleStatus.READY) {
+        val preProj = Co2PhysicsEngine.evaluateLedger(target, getEventsInternal(db, target.id), nowMillis)
+        val resolvedBps = startingBps
+          ?.takeIf { it.isFinite() && it in 0.0..Co2InputValidator.MAX_BPS }
+          ?: preProj.currentBps
+
+        val clearCv = ContentValues().apply { put("is_selected", 0) }
+        db.update("cylinder_config", clearCv, null, null)
+
+        val activated = sanitizeConfig(
+          target.copy(
+            bottleStatus = BottleStatus.ACTIVE,
+            isSelected = true,
+            pausedSinceMillis = null,
+            setupTimestampMillis = nowMillis,
+            startingBps = resolvedBps,
+            solenoidStartMinutes = preProj.currentStartMinutes,
+            solenoidEndMinutes = preProj.currentEndMinutes
+          )
+        )
+        db.insertWithOnConflict("cylinder_config", null, configToContentValues(activated), SQLiteDatabase.CONFLICT_REPLACE)
+        db.delete("ledger_events", "cylinder_id = ?", arrayOf(activated.id.toString()))
+        insertSetupEvent(db, activated, "Activated on tank (${activated.initialNetCo2Grams.roundToInt()}g net CO2)")
+      }
+      db.setTransactionSuccessful()
+    } finally {
+      db.endTransaction()
+    }
+    refreshProjection()
   }
 
   /**

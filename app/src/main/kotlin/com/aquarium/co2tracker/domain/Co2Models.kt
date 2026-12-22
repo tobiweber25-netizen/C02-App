@@ -32,6 +32,7 @@ enum class LedgerEventType(val displayTitle: String) {
 
 enum class BottleStatus(val label: String) {
   ACTIVE("Active on Tank"),
+  READY("Ready to Activate"),
   SPARE_FULL("Full Spare Ready"),
   NEEDS_REFILL("Needs Refill")
 }

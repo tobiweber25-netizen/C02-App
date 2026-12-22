@@ -27,7 +27,8 @@ fun BottleFleetSheet(
   onSwapInSpare: (spareId: Long, carryCalibration: Boolean) -> Unit,
   onMarkSpareRefilled: (Long) -> Unit,
   onDeleteCylinder: (Long) -> Unit,
-  onAddNewBottle: () -> Unit
+  onAddNewBottle: () -> Unit,
+  onActivateReady: (Long) -> Unit = {}
 ) {
   val outgoingActive = when {
     activeProjection?.config?.bottleStatus == BottleStatus.ACTIVE -> activeProjection
@@ -134,6 +135,7 @@ fun BottleFleetSheet(
         val isCurrent = activeProjection?.config?.id == item.config.id
         val statusAccent = when (item.config.bottleStatus) {
           BottleStatus.ACTIVE -> if (item.isBelowDangerThreshold) DropCheckerCoral else PearlEmerald
+          BottleStatus.READY -> StarphireCyan
           BottleStatus.SPARE_FULL -> StarphireCyan
           BottleStatus.NEEDS_REFILL -> DropCheckerAmber
         }
@@ -175,6 +177,7 @@ fun BottleFleetSheet(
             AquaStatusPill(
               label = when (item.config.bottleStatus) {
                 BottleStatus.ACTIVE -> "ACTIVE"
+                BottleStatus.READY -> "READY"
                 BottleStatus.SPARE_FULL -> "SPARE"
                 BottleStatus.NEEDS_REFILL -> "REFILL"
               },
@@ -190,6 +193,20 @@ fun BottleFleetSheet(
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
           ) {
             when (item.config.bottleStatus) {
+              BottleStatus.READY -> {
+                Button(
+                  onClick = { onActivateReady(item.config.id) },
+                  modifier = Modifier.weight(1f),
+                  shape = RoundedCornerShape(Radius.sm),
+                  contentPadding = PaddingValues(vertical = Spacing.xs),
+                  colors = ButtonDefaults.buttonColors(
+                    containerColor = PearlEmerald,
+                    contentColor = OnPearlEmerald
+                  )
+                ) {
+                  Text("Activate on Tank", style = AquaTextStyles.caption, fontWeight = FontWeight.Bold)
+                }
+              }
               BottleStatus.SPARE_FULL -> {
                 Button(
                   onClick = { onSwapInSpare(item.config.id, carryCalibrationOnSwap) },

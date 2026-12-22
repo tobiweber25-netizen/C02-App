@@ -20,8 +20,8 @@ android {
     applicationId = "com.aquarium.co2tracker"
     minSdk = 29
     targetSdk = 36
-    versionCode = 6
-    versionName = "1.0.5"
+    versionCode = 7
+    versionName = "1.0.6"
 
     buildConfigField("String", "GITHUB_REPO_OWNER", "\"${localProperties.getProperty("GITHUB_REPO_OWNER") ?: "tobiweber25-netizen"}\"")
     buildConfigField("String", "GITHUB_REPO_NAME", "\"${localProperties.getProperty("GITHUB_REPO_NAME") ?: "C02-App"}\"")

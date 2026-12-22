@@ -39,7 +39,9 @@ fun InitialCylinderSetupDialog(
     mutableStateOf(
       when {
         isAddBottleMode -> BottleStatus.SPARE_FULL
-        else -> currentConfig?.bottleStatus ?: BottleStatus.ACTIVE
+        isEditSettingsMode -> currentConfig?.bottleStatus ?: BottleStatus.ACTIVE
+        currentConfig == null -> BottleStatus.READY
+        else -> if (currentConfig.bottleStatus == BottleStatus.READY) BottleStatus.READY else BottleStatus.ACTIVE
       }
     )
   }
@@ -172,26 +174,61 @@ fun InitialCylinderSetupDialog(
         .verticalScroll(rememberScrollState()),
       verticalArrangement = Arrangement.spacedBy(Spacing.md)
     ) {
-      // Optional Bottle Role picker when adding a new cylinder to fleet
+      // Bottle Role / Activation Status picker
       if (isAddBottleMode) {
         AquaSectionHeader(title = "Bottle Role")
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+          horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
         ) {
           FilterChip(
             selected = bottleStatus == BottleStatus.SPARE_FULL,
             onClick = { bottleStatus = BottleStatus.SPARE_FULL },
-            label = { Text("Full Spare Ready", style = AquaTextStyles.caption) },
+            label = { Text("Spare", style = AquaTextStyles.caption, maxLines = 1) },
+            colors = aquaChipColors(StarphireCyan),
+            modifier = Modifier.weight(1f)
+          )
+          FilterChip(
+            selected = bottleStatus == BottleStatus.READY,
+            onClick = { bottleStatus = BottleStatus.READY },
+            label = { Text("Ready", style = AquaTextStyles.caption, maxLines = 1) },
             colors = aquaChipColors(StarphireCyan),
             modifier = Modifier.weight(1f)
           )
           FilterChip(
             selected = bottleStatus == BottleStatus.ACTIVE,
             onClick = { bottleStatus = BottleStatus.ACTIVE },
-            label = { Text("Active on Tank", style = AquaTextStyles.caption) },
+            label = { Text("Active", style = AquaTextStyles.caption, maxLines = 1) },
             colors = aquaChipColors(PearlEmerald),
             modifier = Modifier.weight(1f)
+          )
+        }
+      } else if (!isEditSettingsMode) {
+        AquaSectionHeader(title = "Activation Status")
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+        ) {
+          FilterChip(
+            selected = bottleStatus == BottleStatus.READY,
+            onClick = { bottleStatus = BottleStatus.READY },
+            label = { Text("Activate Later", style = AquaTextStyles.caption, maxLines = 1) },
+            colors = aquaChipColors(StarphireCyan),
+            modifier = Modifier.weight(1f)
+          )
+          FilterChip(
+            selected = bottleStatus == BottleStatus.ACTIVE,
+            onClick = { bottleStatus = BottleStatus.ACTIVE },
+            label = { Text("Active on Tank", style = AquaTextStyles.caption, maxLines = 1) },
+            colors = aquaChipColors(PearlEmerald),
+            modifier = Modifier.weight(1f)
+          )
+        }
+        if (bottleStatus == BottleStatus.READY) {
+          Text(
+            text = "Saves all weights and settings at 100% with zero tracking until you tap Activate on Tank.",
+            style = AquaTextStyles.caption,
+            color = InkSecondary
           )
         }
       }
@@ -670,6 +707,12 @@ fun InitialCylinderSetupDialog(
           style = AquaTextStyles.caption,
           color = DropCheckerCoral
         )
+      } else if (!isEditSettingsMode && bottleStatus == BottleStatus.READY) {
+        Text(
+          text = "Optional now — you can dial this in when you activate on the tank.",
+          style = AquaTextStyles.caption,
+          color = InkSecondary
+        )
       }
 
       Spacer(modifier = Modifier.height(Spacing.xs))
@@ -767,8 +810,8 @@ fun InitialCylinderSetupDialog(
         modifier = Modifier.fillMaxWidth()
       )
 
-      // 6. Reconnect Leak-Prevention Checklist (on New Refill only — Upgrade #5)
-      if (!isEditSettingsMode && !isAddBottleMode) {
+      // 6. Reconnect Leak-Prevention Checklist (on active New Refill only — Upgrade #5)
+      if (!isEditSettingsMode && !isAddBottleMode && bottleStatus == BottleStatus.ACTIVE) {
         Spacer(modifier = Modifier.height(Spacing.xs))
         GlassInsetWell(
           modifier = Modifier.fillMaxWidth(),
@@ -824,7 +867,7 @@ fun InitialCylinderSetupDialog(
           } else {
             System.currentTimeMillis()
           },
-          bottleStatus = if (isAddBottleMode) bottleStatus else (currentConfig?.bottleStatus ?: BottleStatus.ACTIVE),
+          bottleStatus = if (isEditSettingsMode) (currentConfig?.bottleStatus ?: BottleStatus.ACTIVE) else bottleStatus,
           isSelected = true,
           pausedSinceMillis = if (isEditSettingsMode) currentConfig?.pausedSinceMillis else null,
           carriedGramsPerBubble = when {
@@ -871,6 +914,7 @@ fun InitialCylinderSetupDialog(
           text = when {
             isAddBottleMode -> "Add Bottle"
             isEditSettingsMode -> "Save Settings"
+            bottleStatus == BottleStatus.READY -> "Save (Activate Later)"
             else -> "Initialize Cylinder"
           },
           style = AquaTextStyles.bodySm,
