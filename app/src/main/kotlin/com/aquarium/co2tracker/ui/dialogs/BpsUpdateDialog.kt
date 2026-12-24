@@ -30,6 +30,7 @@ import com.aquarium.co2tracker.domain.Co2InputValidator
 import com.aquarium.co2tracker.domain.Co2PhysicsEngine
 import com.aquarium.co2tracker.domain.CylinderProjection
 import com.aquarium.co2tracker.domain.DropCheckerStatus
+import com.aquarium.co2tracker.domain.FluidType
 import com.aquarium.co2tracker.ui.components.*
 import com.aquarium.co2tracker.ui.theme.*
 import kotlinx.coroutines.delay
@@ -37,6 +38,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.cbrt
 import kotlin.math.roundToInt
 
 private enum class BpsInputMode(val label: String) {
@@ -59,6 +61,7 @@ fun BpsUpdateDialog(
   var tapTimestamps by remember { mutableStateOf<List<Long>>(emptyList()) }
   var selectedDropChecker by remember { mutableStateOf<DropCheckerStatus?>(null) }
   var pacePulseOn by remember { mutableStateOf(false) }
+  var pulseTriggerId by remember { mutableIntStateOf(0) }
 
   val haptic = LocalHapticFeedback.current
   val validation = Co2InputValidator.validateBpsInput(bpsText)
@@ -76,17 +79,20 @@ fun BpsUpdateDialog(
   val isValid = validation.isValid
   val dateFormatter = remember { SimpleDateFormat("dd MMM", Locale.getDefault()) }
 
-  LaunchedEffect(inputMode, currentBps, isValid) {
-    if (inputMode == BpsInputMode.PACE_GUIDE && isValid && currentBps >= 0.2) {
-      val periodMs = (1000.0 / currentBps.coerceIn(0.2, 8.0)).toLong().coerceIn(125L, 5000L)
-      while (true) {
-        pacePulseOn = true
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        delay((periodMs / 3L).coerceIn(50L, 180L))
-        pacePulseOn = false
-        delay((periodMs - (periodMs / 3L).coerceIn(50L, 180L)).coerceAtLeast(60L))
-      }
-    } else {
+  // Clear pulse highlight immediately when leaving Pulse mode or out of range
+  LaunchedEffect(inputMode, isValid, currentBps) {
+    if (inputMode != BpsInputMode.PACE_GUIDE || !isValid || currentBps < 0.1 || currentBps > 8.0) {
+      pacePulseOn = false
+    }
+  }
+
+  // Triggered directly on exact zero-drift bubble emissions so Pulse & glass tube stay 100% locked
+  LaunchedEffect(pulseTriggerId) {
+    if (pulseTriggerId > 0 && inputMode == BpsInputMode.PACE_GUIDE && isValid && currentBps in 0.1..8.0) {
+      pacePulseOn = true
+      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+      val flashMs = (1000.0 / currentBps / 3.0).toLong().coerceIn(45L, 160L)
+      delay(flashMs)
       pacePulseOn = false
     }
   }
@@ -292,7 +298,15 @@ fun BpsUpdateDialog(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(Spacing.normal)
         ) {
-          LiveBubbleCounterTube(bps = currentBps)
+          LiveBubbleCounterTube(
+            bps = currentBps,
+            fluidType = projection.config.fluidType,
+            onBubbleEmitted = {
+              if (inputMode == BpsInputMode.PACE_GUIDE && isValid && currentBps in 0.1..8.0) {
+                pulseTriggerId++
+              }
+            }
+          )
 
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
             if (!isValid) {
@@ -422,51 +436,113 @@ fun BpsUpdateDialog(
   }
 }
 
-@Composable
-private fun LiveBubbleCounterTube(bps: Double) {
-  val latestBps by rememberUpdatedState(bps)
-  val activeBubbles = remember { mutableStateListOf<Float>() }
+internal class BubbleCounterStepper(
+  initialAccumulator: Double = 1.0
+) {
+  private var emitAccumulator: Double = initialAccumulator
+  val bubbles: MutableList<Float> = mutableListOf()
 
-  // Frame-driven emitter so changing BPS updates bubble speed immediately without restarting or stuttering
+  /**
+   * Advances simulation by [dtSeconds] at exact emission rate [bps] for [fluidType].
+   * Returns how many new bubbles were emitted on this frame.
+   *
+   * Water vs. Mineral Oil:
+   * - Emission cadence (bubbles per second) is strictly equal to [bps] for both fluids.
+   * - Mineral oil is much more viscous, so bubbles rise slower (~1.15s vs ~0.60s in water)
+   *   and are ~1.105x wider in diameter (cube root of the 1.35x bubble volume multiplier).
+   */
+  fun step(dtSeconds: Double, bps: Double, fluidType: FluidType): Int {
+    val dt = dtSeconds.coerceIn(0.0, 0.1)
+    val riseSeconds = riseDurationSeconds(fluidType)
+    val progressStep = (dt / riseSeconds).toFloat()
+
+    var idx = bubbles.lastIndex
+    while (idx >= 0) {
+      val next = bubbles[idx] + progressStep
+      if (next >= 1f) {
+        bubbles.removeAt(idx)
+      } else {
+        bubbles[idx] = next
+      }
+      idx--
+    }
+
+    val rate = bps.takeIf { it.isFinite() && it > 0.0 }?.coerceIn(MIN_VISUAL_BPS, MAX_VISUAL_BPS) ?: 0.0
+    if (rate <= 0.0) {
+      emitAccumulator = 1.0
+      return 0
+    }
+
+    emitAccumulator += dt * rate
+    if (emitAccumulator < 1.0) return 0
+
+    val emittedCount = emitAccumulator.toInt()
+    emitAccumulator -= emittedCount
+    val spawned = emittedCount.coerceAtMost(MAX_SPAWNS_PER_FRAME)
+
+    // Place each newly emitted bubble at its exact sub-frame elapsed age for zero spacing jitter
+    for (k in spawned - 1 downTo 0) {
+      val subFrameAgeSec = (emitAccumulator + k) / rate
+      val initialProgress = (subFrameAgeSec / riseSeconds).toFloat().coerceIn(0f, 0.98f)
+      if (bubbles.size >= MAX_VISIBLE_BUBBLES) {
+        bubbles.removeAt(0)
+      }
+      bubbles.add(initialProgress)
+    }
+
+    return emittedCount
+  }
+
+  companion object {
+    const val MIN_VISUAL_BPS = 0.01
+    const val MAX_VISUAL_BPS = 20.0
+    const val WATER_RISE_SECONDS = 0.60
+    const val MINERAL_OIL_RISE_SECONDS = 1.15
+    private const val MAX_SPAWNS_PER_FRAME = 4
+    private const val MAX_VISIBLE_BUBBLES = 36
+
+    fun riseDurationSeconds(fluidType: FluidType): Double = when (fluidType) {
+      FluidType.WATER -> WATER_RISE_SECONDS
+      FluidType.MINERAL_OIL -> MINERAL_OIL_RISE_SECONDS
+    }
+
+    fun bubbleRadiusScale(fluidType: FluidType): Float =
+      cbrt(fluidType.volumeMultiplier).toFloat()
+  }
+}
+
+@Composable
+private fun LiveBubbleCounterTube(
+  bps: Double,
+  fluidType: FluidType,
+  onBubbleEmitted: () -> Unit = {}
+) {
+  val latestBps by rememberUpdatedState(bps)
+  val latestFluid by rememberUpdatedState(fluidType)
+  val latestOnEmit by rememberUpdatedState(onBubbleEmitted)
+  val stepper = remember { BubbleCounterStepper() }
+  var renderTick by remember { mutableLongStateOf(0L) }
+
+  // Frame-driven exact accumulator so BPS & fluid viscosity update live with zero timing drift
   LaunchedEffect(Unit) {
     var lastNanos = 0L
-    var emitAccumulator = 1.0
-    val riseSeconds = 0.85
-
     while (true) {
       withFrameNanos { now ->
-        val dt = if (lastNanos == 0L) 0.0 else ((now - lastNanos) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+        val dt = if (lastNanos == 0L) 0.0 else (now - lastNanos) / 1_000_000_000.0
         lastNanos = now
-
-        val step = (dt / riseSeconds).toFloat()
-        var idx = activeBubbles.lastIndex
-        while (idx >= 0) {
-          val next = activeBubbles[idx] + step
-          if (next >= 1f) {
-            activeBubbles.removeAt(idx)
-          } else {
-            activeBubbles[idx] = next
-          }
-          idx--
+        val emitted = stepper.step(dtSeconds = dt, bps = latestBps, fluidType = latestFluid)
+        if (emitted > 0) {
+          latestOnEmit()
         }
-
-        val rate = latestBps.takeIf { it.isFinite() && it > 0.0 }?.coerceIn(0.1, 15.0) ?: 0.0
-        if (rate > 0.0) {
-          emitAccumulator += dt * rate
-          if (emitAccumulator >= 1.0) {
-            val count = emitAccumulator.toInt().coerceAtMost(3)
-            emitAccumulator -= count
-            repeat(count) {
-              if (activeBubbles.size < 24) {
-                activeBubbles.add(0f)
-              }
-            }
-          }
-        } else {
-          emitAccumulator = 1.0
-        }
+        renderTick = now
       }
     }
+  }
+
+  val radiusScale = BubbleCounterStepper.bubbleRadiusScale(fluidType)
+  val (fluidTopColor, fluidBottomColor) = when (fluidType) {
+    FluidType.WATER -> VesselLiquidBright.copy(alpha = 0.22f) to VesselLiquidDeep.copy(alpha = 0.50f)
+    FluidType.MINERAL_OIL -> VesselLiquidAmberBright.copy(alpha = 0.20f) to VesselLiquidAmberDeep.copy(alpha = 0.48f)
   }
 
   Canvas(
@@ -475,14 +551,16 @@ private fun LiveBubbleCounterTube(bps: Double) {
       height = VesselTokens.miniBubbleTubeHeight
     )
   ) {
+    // Read renderTick so Canvas redraws smoothly every frame
+    @Suppress("UNUSED_EXPRESSION")
+    renderTick
+
     val w = size.width
     val h = size.height
     val corner = CornerRadius(w * 0.42f, w * 0.42f)
 
     drawRoundRect(
-      brush = Brush.verticalGradient(
-        listOf(VesselLiquidBright.copy(alpha = 0.22f), VesselLiquidDeep.copy(alpha = 0.50f))
-      ),
+      brush = Brush.verticalGradient(listOf(fluidTopColor, fluidBottomColor)),
       topLeft = Offset(w * 0.14f, h * 0.12f),
       size = Size(w * 0.72f, h * 0.78f),
       cornerRadius = corner
@@ -504,10 +582,11 @@ private fun LiveBubbleCounterTube(bps: Double) {
       cap = StrokeCap.Round
     )
 
+    val activeBubbles = stepper.bubbles
     for (i in 0 until activeBubbles.size) {
       val p = activeBubbles[i]
       val y = h * 0.84f - p * (h * 0.64f)
-      val r = w * 0.11f * (0.85f + 0.25f * p)
+      val r = w * 0.105f * radiusScale * (0.88f + 0.20f * p)
       val edgeFade = (p * 6f).coerceIn(0f, 1f) * ((1f - p) * 5f).coerceIn(0f, 1f)
       val alpha = (0.95f * edgeFade).coerceIn(0f, 0.95f)
       if (alpha > 0.02f) {
