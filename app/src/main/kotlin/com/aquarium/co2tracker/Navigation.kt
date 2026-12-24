@@ -1,17 +1,13 @@
 package com.aquarium.co2tracker
 
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.aquarium.co2tracker.ui.main.MainScreen
 
 @Composable
-fun MainNavigation() {
+fun MainNavigation(widgetLaunchRequest: WidgetLaunchRequest? = null) {
   val backStack = rememberNavBackStack(Main)
 
   NavDisplay(
@@ -20,7 +16,7 @@ fun MainNavigation() {
     entryProvider =
       entryProvider {
         entry<Main> {
-          MainScreen()
+          MainScreen(widgetLaunchRequest = widgetLaunchRequest)
         }
       },
   )

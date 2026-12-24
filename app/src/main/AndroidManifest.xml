@@ -25,7 +25,8 @@
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -56,17 +57,30 @@
             </intent-filter>
         </receiver>
 
-        <!-- Home Screen Glance & 1-Tap Pause Widget -->
+        <!-- Home Screen Compact Vertical CO2 Fill Gauge Widget (1x2) -->
         <receiver
             android:name=".widget.Co2WidgetProvider"
-            android:exported="true">
+            android:exported="true"
+            android:label="@string/widget_vertical_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.aquarium.co2tracker.ACTION_WIDGET_TOGGLE_PAUSE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/co2_widget_info" />
+        </receiver>
+
+        <!-- Home Screen Compact Horizontal CO2 Fill Strip Widget (2x1) -->
+        <receiver
+            android:name=".widget.Co2HorizontalWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_horizontal_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/co2_widget_horizontal_info" />
         </receiver>
 
         <!-- FileProvider for In-App Wireless Updates -->

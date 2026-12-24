@@ -6,270 +6,302 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.view.View
+import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.util.TypedValue
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import com.aquarium.co2tracker.MainActivity
 import com.aquarium.co2tracker.R
-import com.aquarium.co2tracker.alarm.AlertStage
-import com.aquarium.co2tracker.alarm.Co2AlarmScheduler
 import com.aquarium.co2tracker.data.Co2Repository
 import com.aquarium.co2tracker.domain.BottleStatus
 import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.CylinderProjection
-import com.aquarium.co2tracker.ui.components.currentLocalMinuteOfDay
-import com.aquarium.co2tracker.ui.components.isSolenoidActiveAtMinute
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import kotlin.math.roundToInt
 
 internal enum class WidgetTone {
   EMERALD,
-  CYAN,
   AMBER,
-  CORAL
+  CORAL,
+  INACTIVE
 }
 
-internal data class WidgetRenderState(
-  val cylinderName: String,
-  val badgeText: String,
-  val badgeTone: WidgetTone,
-  val percentText: String,
-  val percentTone: WidgetTone,
-  val gramsText: String,
-  val runwayText: String,
-  val emptyLabel: String,
-  val showPauseButton: Boolean,
-  val pauseButtonText: String,
-  val pauseButtonTone: WidgetTone
-)
+internal data class CompactWidgetState(
+  val isActive: Boolean,
+  val activeCylinderId: Long?,
+  val fillFraction: Float,
+  val dangerThresholdFraction: Float,
+  val percentDigits: String,
+  val showPercentSign: Boolean,
+  val tone: WidgetTone
+) {
+  val readoutText: String
+    get() = if (showPercentSign) "$percentDigits%" else percentDigits
+}
 
+/**
+ * Compact 1x2 tall-and-thin vertical fill gauge widget for the active CO2 cylinder.
+ */
 class Co2WidgetProvider : AppWidgetProvider() {
 
   override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
     val pendingResult = goAsync()
     scope.launch {
       try {
-        renderWidgets(context, appWidgetManager, appWidgetIds)
+        renderWidgetsForOrientation(
+          context = context,
+          appWidgetManager = appWidgetManager,
+          appWidgetIds = appWidgetIds,
+          orientation = GaugeOrientation.VERTICAL
+        )
       } finally {
         pendingResult.finish()
       }
     }
   }
 
-  override fun onReceive(context: Context, intent: Intent) {
-    super.onReceive(context, intent)
-    if (intent.action == ACTION_WIDGET_TOGGLE_PAUSE) {
-      val pendingResult = goAsync()
-      scope.launch {
-        try {
-          val repo = Co2Repository(context)
-          val (updatedProj, _) = repo.toggleLivePause()
-          if (updatedProj != null && !updatedProj.isPaused) {
-            Co2AlarmScheduler.dismissStageNotification(
-              context,
-              AlertStage.PAUSED_REMINDER,
-              updatedProj.config.id
-            )
-          }
-          val allProjections = repo.getAllProjections()
-          Co2AlarmScheduler.scheduleForAllActive(context, allProjections)
-          refreshAllWidgetsNow(context)
-        } finally {
-          pendingResult.finish()
-        }
+  override fun onAppWidgetOptionsChanged(
+    context: Context,
+    appWidgetManager: AppWidgetManager,
+    appWidgetId: Int,
+    newOptions: Bundle
+  ) {
+    val pendingResult = goAsync()
+    scope.launch {
+      try {
+        renderWidgetsForOrientation(
+          context = context,
+          appWidgetManager = appWidgetManager,
+          appWidgetIds = intArrayOf(appWidgetId),
+          orientation = GaugeOrientation.VERTICAL
+        )
+      } finally {
+        pendingResult.finish()
       }
     }
   }
 
   companion object {
-    const val ACTION_WIDGET_TOGGLE_PAUSE = "com.aquarium.co2tracker.ACTION_WIDGET_TOGGLE_PAUSE"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    internal fun buildWidgetState(
-      projection: CylinderProjection?,
-      nowMinuteOfDay: Int = currentLocalMinuteOfDay(),
-      dateFormatter: SimpleDateFormat = SimpleDateFormat("dd MMM", Locale.getDefault())
-    ): WidgetRenderState {
-      if (projection == null) {
-        return WidgetRenderState(
-          cylinderName = "AquaCO2 Pulse",
-          badgeText = "SETUP",
-          badgeTone = WidgetTone.CYAN,
-          percentText = "--%",
-          percentTone = WidgetTone.EMERALD,
-          gramsText = "Tap to configure cylinder",
-          runwayText = "Weight & schedule needed",
-          emptyLabel = "No bottle active",
-          showPauseButton = false,
-          pauseButtonText = "Pause",
-          pauseButtonTone = WidgetTone.AMBER
+    /**
+     * Resolves the active CO2 cylinder strictly from [BottleStatus.ACTIVE] bottles:
+     * prefers the currently selected cylinder if active, otherwise the first active bottle.
+     * Returns null when no active cylinder exists.
+     */
+    internal fun resolveActiveProjection(projections: List<CylinderProjection>): CylinderProjection? =
+      projections.firstOrNull { it.config.isSelected && it.config.bottleStatus == BottleStatus.ACTIVE }
+        ?: projections.firstOrNull { it.config.bottleStatus == BottleStatus.ACTIVE }
+
+    internal fun buildCompactWidgetState(projection: CylinderProjection?): CompactWidgetState {
+      if (projection == null || projection.config.bottleStatus != BottleStatus.ACTIVE) {
+        return CompactWidgetState(
+          isActive = false,
+          activeCylinderId = null,
+          fillFraction = 0f,
+          dangerThresholdFraction = 0f,
+          percentDigits = "--",
+          showPercentSign = false,
+          tone = WidgetTone.INACTIVE
         )
       }
 
-      val isDosingNow = projection.hasActiveBurn && !projection.isEmpty &&
-        isSolenoidActiveAtMinute(
-          minuteOfDay = nowMinuteOfDay,
-          startMinutes = projection.currentStartMinutes,
-          endMinutes = projection.currentEndMinutes
-        )
-
-      val (badgeText, badgeTone) = when {
-        projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> "EMPTY" to WidgetTone.CORAL
-        projection.config.bottleStatus == BottleStatus.READY -> "READY" to WidgetTone.CYAN
-        projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "SPARE" to WidgetTone.CYAN
-        projection.isPaused -> "PAUSED" to WidgetTone.AMBER
-        !projection.hasActiveBurn -> "0 BPS" to WidgetTone.CYAN
-        projection.isBelowDangerThreshold -> "CUTOFF" to WidgetTone.CORAL
-        projection.isInRefillWindow -> "REFILL" to WidgetTone.AMBER
-        isDosingNow -> "DOSING" to WidgetTone.EMERALD
-        else -> "STANDBY" to WidgetTone.CYAN
+      val fillFraction = (projection.remainingTotalPercent / 100.0).toFloat().coerceIn(0f, 1f)
+      val dangerFraction = if (projection.config.dangerThresholdPercent <= 0.0) {
+        0f
+      } else {
+        (projection.config.dangerThresholdPercent / 100.0).toFloat().coerceIn(0f, 0.95f)
       }
-
-      val percentTone = when {
-        projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isBelowDangerThreshold || projection.isEmpty -> WidgetTone.CORAL
-        projection.config.bottleStatus == BottleStatus.READY -> WidgetTone.CYAN
-        projection.config.bottleStatus == BottleStatus.SPARE_FULL -> WidgetTone.CYAN
-        projection.isInRefillWindow || projection.isPaused -> WidgetTone.AMBER
-        !projection.hasActiveBurn -> WidgetTone.CYAN
+      val tone = when {
+        projection.isBelowDangerThreshold || projection.isEmpty -> WidgetTone.CORAL
+        projection.isInRefillWindow || projection.remainingTotalPercent <= 25.0 || projection.isPaused ->
+          WidgetTone.AMBER
         else -> WidgetTone.EMERALD
       }
 
-      val percentText = "${Co2DisplayFormat.formatRemainingPercent(projection)}%"
+      return CompactWidgetState(
+        isActive = true,
+        activeCylinderId = projection.config.id,
+        fillFraction = fillFraction,
+        dangerThresholdFraction = dangerFraction,
+        percentDigits = Co2DisplayFormat.formatRemainingPercent(projection),
+        showPercentSign = true,
+        tone = tone
+      )
+    }
 
-      val runwayText = when {
-        projection.config.bottleStatus == BottleStatus.READY -> "Ready to activate on tank"
-        projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Full spare ready to swap"
-        projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> "Refill needed now"
-        projection.isPaused -> String.format(Locale.US, "Paused • %.1fh missed", projection.pausedMissedSolenoidHours)
-        !projection.hasActiveBurn -> "Tracking paused (0 BPS)"
-        projection.isBelowDangerThreshold -> "Below safety cutoff!"
-        projection.isInRefillWindow -> "Refill window open now"
-        else -> {
-          val label = Co2DisplayFormat.formatDaysLabel(projection.daysUntilRefillWindow.coerceAtLeast(0.0))
-          if (label == "Under 1 day") "Refill window in <1 day" else "Refill in $label"
+    internal fun createLaunchIntent(context: Context, activeCylinderId: Long?): Intent =
+      Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+          Intent.FLAG_ACTIVITY_CLEAR_TOP or
+          Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(MainActivity.EXTRA_OPEN_ACTIVE_CYLINDER, true)
+        if (activeCylinderId != null) {
+          putExtra(MainActivity.EXTRA_TARGET_CYLINDER_ID, activeCylinderId)
         }
       }
 
-      val emptyLabel = when {
-        projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> "Empty: Refill"
-        projection.config.bottleStatus == BottleStatus.READY -> "Not active yet"
-        projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Ready to swap"
-        projection.isEmpty -> "Empty: Now"
-        projection.isPaused -> "Empty: Paused"
-        !projection.hasActiveBurn -> "Empty: 0 BPS"
-        else -> "Empty: ${dateFormatter.format(Date(projection.emptyTimestampMillis))}"
+    internal fun buildRemoteViews(
+      context: Context,
+      state: CompactWidgetState,
+      orientation: GaugeOrientation,
+      options: Bundle?
+    ): RemoteViews {
+      val layoutRes = when (orientation) {
+        GaugeOrientation.VERTICAL -> R.layout.widget_co2_vertical
+        GaugeOrientation.HORIZONTAL -> R.layout.widget_co2_horizontal
       }
 
-      val gramsText = String.format(
-        Locale.US,
-        "%,dg / %,dg CO2",
-        projection.remainingCo2Grams.roundToInt(),
-        projection.config.initialNetCo2Grams.roundToInt()
+      val minW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0
+      val minH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
+
+      val (gaugeWidthDp, gaugeHeightDp, textSp) = when (orientation) {
+        GaugeOrientation.VERTICAL -> {
+          val widgetW = (if (minW > 0) minW else 58).toFloat()
+          val widgetH = (if (minH > 0) minH else 128).toFloat()
+          val innerW = (widgetW - 16f).coerceIn(28f, 120f)
+          val innerH = (widgetH - 46f).coerceIn(54f, 280f)
+          val sp = when {
+            widgetW < 54f -> 13.5f
+            widgetW < 76f -> 15f
+            else -> 16.5f
+          }
+          Triple(innerW, innerH, sp)
+        }
+
+        GaugeOrientation.HORIZONTAL -> {
+          val widgetW = (if (minW > 0) minW else 148).toFloat()
+          val widgetH = (if (minH > 0) minH else 52).toFloat()
+          val innerW = (widgetW - 76f).coerceIn(48f, 300f)
+          val innerH = (widgetH * 0.34f).coerceIn(14f, 22f)
+          val sp = when {
+            widgetW < 126f -> 14.5f
+            else -> 16f
+          }
+          Triple(innerW, innerH, sp)
+        }
+      }
+
+      val gaugeBitmap = Co2WidgetGaugeRenderer.renderGaugeBitmap(
+        context = context,
+        state = state,
+        orientation = orientation,
+        widthDp = gaugeWidthDp,
+        heightDp = gaugeHeightDp
       )
 
-      return WidgetRenderState(
-        cylinderName = projection.config.cylinderName,
-        badgeText = badgeText,
-        badgeTone = badgeTone,
-        percentText = percentText,
-        percentTone = percentTone,
-        gramsText = gramsText,
-        runwayText = runwayText,
-        emptyLabel = emptyLabel,
-        showPauseButton = projection.config.bottleStatus == BottleStatus.ACTIVE,
-        pauseButtonText = if (projection.isPaused) "Resume" else "Pause",
-        pauseButtonTone = if (projection.isPaused) WidgetTone.EMERALD else WidgetTone.AMBER
+      val launchIntent = createLaunchIntent(context, state.activeCylinderId)
+      val requestCode = if (orientation == GaugeOrientation.VERTICAL) 5100 else 5102
+      val openAppPending = PendingIntent.getActivity(
+        context,
+        requestCode,
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
       )
+
+      val views = RemoteViews(context.packageName, layoutRes)
+      views.setInt(
+        R.id.widget_root,
+        "setBackgroundResource",
+        if (state.isActive) R.drawable.widget_glass_bg else R.drawable.widget_glass_bg_inactive
+      )
+      views.setOnClickPendingIntent(R.id.widget_root, openAppPending)
+      views.setImageViewBitmap(R.id.widget_gauge_image, gaugeBitmap)
+      views.setTextViewTextSize(R.id.widget_percent, TypedValue.COMPLEX_UNIT_SP, textSp)
+      views.setTextViewText(R.id.widget_percent, buildStyledReadout(context, state))
+      views.setContentDescription(
+        R.id.widget_root,
+        if (state.isActive) "Active CO2 cylinder ${state.readoutText}" else "No active CO2 cylinder"
+      )
+      return views
+    }
+
+    private fun buildStyledReadout(context: Context, state: CompactWidgetState): CharSequence {
+      val primaryInk = ContextCompat.getColor(context, R.color.widget_ink_primary)
+      val mutedInk = ContextCompat.getColor(context, R.color.widget_ink_tertiary)
+      if (!state.isActive || !state.showPercentSign) {
+        return SpannableString(state.readoutText).apply {
+          setSpan(ForegroundColorSpan(mutedInk), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+      }
+
+      val accent = when (state.tone) {
+        WidgetTone.EMERALD -> ContextCompat.getColor(context, R.color.widget_emerald)
+        WidgetTone.AMBER -> ContextCompat.getColor(context, R.color.widget_amber)
+        WidgetTone.CORAL -> ContextCompat.getColor(context, R.color.widget_coral)
+        WidgetTone.INACTIVE -> mutedInk
+      }
+
+      val text = state.readoutText
+      val digitsEnd = state.percentDigits.length
+      return SpannableString(text).apply {
+        setSpan(ForegroundColorSpan(primaryInk), 0, digitsEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(ForegroundColorSpan(accent), digitsEnd, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(RelativeSizeSpan(0.76f), digitsEnd, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      }
     }
 
     suspend fun refreshAllWidgetsNow(context: Context) {
       val manager = AppWidgetManager.getInstance(context)
-      val ids = manager.getAppWidgetIds(ComponentName(context, Co2WidgetProvider::class.java))
-      if (ids.isEmpty()) return
-      runCatching { renderWidgets(context, manager, ids) }
+      val verticalIds = manager.getAppWidgetIds(ComponentName(context, Co2WidgetProvider::class.java))
+      val horizontalIds = manager.getAppWidgetIds(ComponentName(context, Co2HorizontalWidgetProvider::class.java))
+      if (verticalIds.isEmpty() && horizontalIds.isEmpty()) return
+
+      runCatching {
+        val state = loadCurrentCompactState(context)
+        if (verticalIds.isNotEmpty()) {
+          applyStateToWidgets(context, manager, verticalIds, state, GaugeOrientation.VERTICAL)
+        }
+        if (horizontalIds.isNotEmpty()) {
+          applyStateToWidgets(context, manager, horizontalIds, state, GaugeOrientation.HORIZONTAL)
+        }
+      }
     }
 
     fun updateAllWidgets(context: Context) {
       val manager = AppWidgetManager.getInstance(context)
-      val ids = manager.getAppWidgetIds(ComponentName(context, Co2WidgetProvider::class.java))
-      if (ids.isEmpty()) return
+      val verticalIds = manager.getAppWidgetIds(ComponentName(context, Co2WidgetProvider::class.java))
+      val horizontalIds = manager.getAppWidgetIds(ComponentName(context, Co2HorizontalWidgetProvider::class.java))
+      if (verticalIds.isEmpty() && horizontalIds.isEmpty()) return
+
       scope.launch {
-        runCatching { renderWidgets(context, manager, ids) }
+        refreshAllWidgetsNow(context)
       }
     }
 
-    private suspend fun renderWidgets(
+    internal suspend fun renderWidgetsForOrientation(
       context: Context,
       appWidgetManager: AppWidgetManager,
-      appWidgetIds: IntArray
+      appWidgetIds: IntArray,
+      orientation: GaugeOrientation
     ) {
+      if (appWidgetIds.isEmpty()) return
+      val state = loadCurrentCompactState(context)
+      applyStateToWidgets(context, appWidgetManager, appWidgetIds, state, orientation)
+    }
+
+    private suspend fun loadCurrentCompactState(context: Context): CompactWidgetState {
       val repo = Co2Repository(context)
-      val projection = repo.refreshProjection()
-      val state = buildWidgetState(
-        projection = projection,
-        nowMinuteOfDay = currentLocalMinuteOfDay(),
-        dateFormatter = SimpleDateFormat("dd MMM", Locale.getDefault())
-      )
+      val activeProjection = resolveActiveProjection(repo.getAllProjections())
+      return buildCompactWidgetState(activeProjection)
+    }
 
-      val openAppIntent = Intent(context, MainActivity::class.java).apply {
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-      }
-      val openAppPending = PendingIntent.getActivity(
-        context,
-        5100,
-        openAppIntent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-      )
-
-      val togglePauseIntent = Intent(context, Co2WidgetProvider::class.java).apply {
-        action = ACTION_WIDGET_TOGGLE_PAUSE
-      }
-      val togglePausePending = PendingIntent.getBroadcast(
-        context,
-        5101,
-        togglePauseIntent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-      )
-
-      val emerald = ContextCompat.getColor(context, R.color.widget_emerald)
-      val cyan = ContextCompat.getColor(context, R.color.widget_cyan)
-      val amber = ContextCompat.getColor(context, R.color.widget_amber)
-      val coral = ContextCompat.getColor(context, R.color.widget_coral)
-
-      fun resolveTone(tone: WidgetTone): Int = when (tone) {
-        WidgetTone.EMERALD -> emerald
-        WidgetTone.CYAN -> cyan
-        WidgetTone.AMBER -> amber
-        WidgetTone.CORAL -> coral
-      }
-
+    private fun applyStateToWidgets(
+      context: Context,
+      appWidgetManager: AppWidgetManager,
+      appWidgetIds: IntArray,
+      state: CompactWidgetState,
+      orientation: GaugeOrientation
+    ) {
       for (widgetId in appWidgetIds) {
-        val views = RemoteViews(context.packageName, R.layout.widget_co2_status)
-        views.setOnClickPendingIntent(R.id.widget_root, openAppPending)
-        views.setTextViewText(R.id.widget_cylinder_name, state.cylinderName)
-        views.setTextViewText(R.id.widget_status_badge, state.badgeText)
-        views.setTextColor(R.id.widget_status_badge, resolveTone(state.badgeTone))
-        views.setTextViewText(R.id.widget_percent, state.percentText)
-        views.setTextColor(R.id.widget_percent, resolveTone(state.percentTone))
-        views.setTextViewText(R.id.widget_grams, state.gramsText)
-        views.setTextViewText(R.id.widget_runway, state.runwayText)
-        views.setTextViewText(R.id.widget_empty_date, state.emptyLabel)
-
-        if (state.showPauseButton) {
-          views.setViewVisibility(R.id.widget_pause_button, View.VISIBLE)
-          views.setTextViewText(R.id.widget_pause_button, state.pauseButtonText)
-          views.setTextColor(R.id.widget_pause_button, resolveTone(state.pauseButtonTone))
-          views.setOnClickPendingIntent(R.id.widget_pause_button, togglePausePending)
-        } else {
-          views.setViewVisibility(R.id.widget_pause_button, View.GONE)
-        }
-
+        val options = appWidgetManager.getAppWidgetOptions(widgetId)
+        val views = buildRemoteViews(context, state, orientation, options)
         appWidgetManager.updateAppWidget(widgetId, views)
       }
     }

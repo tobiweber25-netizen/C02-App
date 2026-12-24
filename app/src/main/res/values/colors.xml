@@ -2,13 +2,27 @@
 <resources>
     <color name="widget_bg_top">#102021</color>
     <color name="widget_bg_bottom">#081213</color>
+    <color name="widget_bg_inactive_top">#0B1617</color>
+    <color name="widget_bg_inactive_bottom">#060E0F</color>
     <color name="widget_rim_border">#1C3837</color>
+    <color name="widget_rim_subtle">#122526</color>
     <color name="widget_well_bg">#060F10</color>
+    <color name="widget_well_border">#152A2A</color>
     <color name="widget_emerald">#34E89E</color>
+    <color name="widget_mint_glow">#7AF5C1</color>
+    <color name="widget_liquid_emerald_bright">#2ED993</color>
+    <color name="widget_liquid_emerald_mid">#127A54</color>
+    <color name="widget_liquid_emerald_deep">#093626</color>
     <color name="widget_cyan">#67DCE2</color>
     <color name="widget_amber">#F5B74C</color>
+    <color name="widget_amber_glow">#FDE0A6</color>
+    <color name="widget_liquid_amber_deep">#5A3B0E</color>
     <color name="widget_coral">#F26D6D</color>
+    <color name="widget_coral_glow">#FFB3B3</color>
+    <color name="widget_liquid_coral_deep">#591B1E</color>
+    <color name="widget_titanium_tick">#C4D6D3</color>
     <color name="widget_ink_primary">#F0FAF7</color>
     <color name="widget_ink_secondary">#93B3AE</color>
+    <color name="widget_ink_tertiary">#5B7B76</color>
     <color name="widget_ink_on_emerald">#031F14</color>
 </resources>

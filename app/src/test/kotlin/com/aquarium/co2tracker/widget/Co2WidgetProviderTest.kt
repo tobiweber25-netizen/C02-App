@@ -1,38 +1,36 @@
 package com.aquarium.co2tracker.widget
 
 import android.app.Application
-import android.content.Intent
+import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
+import com.aquarium.co2tracker.MainActivity
 import com.aquarium.co2tracker.data.Co2DatabaseHelper
-import com.aquarium.co2tracker.data.Co2Repository
 import com.aquarium.co2tracker.domain.BottleStatus
 import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.Co2PhysicsEngine
 import com.aquarium.co2tracker.domain.CylinderConfig
 import com.aquarium.co2tracker.domain.LedgerEvent
 import com.aquarium.co2tracker.domain.LedgerEventType
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import org.junit.After
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.text.SimpleDateFormat
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
-import java.util.Date
-import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class Co2WidgetProviderTest {
 
   private lateinit var context: Application
-  private val dateFmt = SimpleDateFormat("dd MMM", Locale.US)
   private val zone: ZoneId = ZoneId.systemDefault()
 
   private fun epochMillis(year: Int, month: Int, day: Int, hour: Int, minute: Int = 0): Long =
@@ -52,11 +50,14 @@ class Co2WidgetProviderTest {
   }
 
   private fun baseConfig(
+    id: Long = 1L,
     setupMillis: Long,
     status: BottleStatus = BottleStatus.ACTIVE,
+    isSelected: Boolean = true,
     bps: Double = 1.5,
     pausedSince: Long? = null
   ) = CylinderConfig(
+    id = id,
     cylinderName = "ADA 90P",
     tareWeightGrams = 3350.0,
     fullGrossWeightGrams = 4850.0,
@@ -69,145 +70,152 @@ class Co2WidgetProviderTest {
     notificationLeadTimeDays = 5,
     setupTimestampMillis = setupMillis,
     bottleStatus = status,
+    isSelected = isSelected,
     pausedSinceMillis = pausedSince,
     carriedGramsPerBubble = 0.00020
   )
 
   @Test
-  fun buildWidgetStateMatchesCoreProjectionAcrossAllTenStates() {
-    // 1. Unconfigured
-    val unconf = Co2WidgetProvider.buildWidgetState(null, 12 * 60, dateFmt)
-    assertEquals("SETUP", unconf.badgeText)
-    assertEquals("--%", unconf.percentText)
-    assertFalse(unconf.showPauseButton)
+  fun resolveActiveProjectionSelectsOnlyActiveCylinder() {
+    val setup = epochMillis(2026, 5, 1, 9, 0)
+    val now = epochMillis(2026, 5, 1, 12, 0)
+
+    val spareSelected = Co2PhysicsEngine.evaluateLedger(
+      baseConfig(id = 2L, setupMillis = setup, status = BottleStatus.SPARE_FULL, isSelected = true),
+      emptyList(),
+      now,
+      zone
+    )
+    val activeUnselected = Co2PhysicsEngine.evaluateLedger(
+      baseConfig(id = 1L, setupMillis = setup, status = BottleStatus.ACTIVE, isSelected = false),
+      emptyList(),
+      now,
+      zone
+    )
+    val readyOnly = Co2PhysicsEngine.evaluateLedger(
+      baseConfig(id = 3L, setupMillis = setup, status = BottleStatus.READY, isSelected = true),
+      emptyList(),
+      now,
+      zone
+    )
+
+    // When a spare is selected in the app, widget still tracks the ACTIVE cylinder
+    val resolved = Co2WidgetProvider.resolveActiveProjection(listOf(spareSelected, activeUnselected))
+    assertEquals(1L, resolved?.config?.id)
+
+    // When no ACTIVE cylinder exists (only spare/ready), widget resolves null
+    assertNull(Co2WidgetProvider.resolveActiveProjection(listOf(spareSelected, readyOnly)))
+    assertNull(Co2WidgetProvider.resolveActiveProjection(emptyList()))
+  }
+
+  @Test
+  fun buildCompactWidgetStateHandlesAllFillAndInactiveStates() {
+    // 1. No active cylinder -> empty dimmed state with "--"
+    val inactive = Co2WidgetProvider.buildCompactWidgetState(null)
+    assertFalse(inactive.isActive)
+    assertNull(inactive.activeCylinderId)
+    assertEquals("--", inactive.readoutText)
+    assertEquals(0f, inactive.fillFraction, 0.0001f)
+    assertEquals(WidgetTone.INACTIVE, inactive.tone)
 
     val setup = epochMillis(2026, 5, 1, 9, 0)
 
-    // 2. Active & Dosing (12:00 inside 10:00-18:00)
-    val dosingProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setup), emptyList(), epochMillis(2026, 5, 1, 12, 0), zone)
-    val dosing = Co2WidgetProvider.buildWidgetState(dosingProj, 12 * 60, dateFmt)
-    assertEquals("DOSING", dosing.badgeText)
-    assertEquals(WidgetTone.EMERALD, dosing.badgeTone)
-    assertEquals("${Co2DisplayFormat.formatRemainingPercent(dosingProj)}%", dosing.percentText)
-    assertEquals("Empty: ${dateFmt.format(Date(dosingProj.emptyTimestampMillis))}", dosing.emptyLabel)
-    assertTrue(dosing.showPauseButton)
-    assertEquals("Pause", dosing.pauseButtonText)
+    // Non-active bottles never display as active
+    val readyProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setupMillis = setup, status = BottleStatus.READY), emptyList(), setup, zone)
+    val spareProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setupMillis = setup, status = BottleStatus.SPARE_FULL), emptyList(), setup, zone)
+    val needsRefillProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setupMillis = setup, status = BottleStatus.NEEDS_REFILL), emptyList(), setup, zone)
+    assertFalse(Co2WidgetProvider.buildCompactWidgetState(readyProj).isActive)
+    assertFalse(Co2WidgetProvider.buildCompactWidgetState(spareProj).isActive)
+    assertFalse(Co2WidgetProvider.buildCompactWidgetState(needsRefillProj).isActive)
 
-    // 3. Active & Standby (20:00 outside 10:00-18:00)
-    val standby = Co2WidgetProvider.buildWidgetState(dosingProj, 20 * 60, dateFmt)
-    assertEquals("STANDBY", standby.badgeText)
-    assertEquals(WidgetTone.CYAN, standby.badgeTone)
+    // 2. Healthy active cylinder -> Emerald tone + exact percentage
+    val healthyProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setupMillis = setup), emptyList(), epochMillis(2026, 5, 1, 12, 0), zone)
+    val healthy = Co2WidgetProvider.buildCompactWidgetState(healthyProj)
+    assertTrue(healthy.isActive)
+    assertEquals(1L, healthy.activeCylinderId)
+    assertEquals(WidgetTone.EMERALD, healthy.tone)
+    assertEquals("${Co2DisplayFormat.formatRemainingPercent(healthyProj)}%", healthy.readoutText)
+    assertEquals(0.10f, healthy.dangerThresholdFraction, 0.001f)
 
-    // 4. 0 BPS
-    val zeroBpsProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setup, bps = 0.0), emptyList(), setup, zone)
-    val zeroBps = Co2WidgetProvider.buildWidgetState(zeroBpsProj, 12 * 60, dateFmt)
-    assertEquals("0 BPS", zeroBps.badgeText)
-    assertEquals("Empty: 0 BPS", zeroBps.emptyLabel)
-    assertEquals("Tracking paused (0 BPS)", zeroBps.runwayText)
-
-    // 5. Paused (2 active hours missed between 10:00 and 12:00)
-    val pauseAt = epochMillis(2026, 5, 1, 10, 0)
+    // 3. Paused active cylinder -> Amber tone
     val pausedProj = Co2PhysicsEngine.evaluateLedger(
-      baseConfig(setup, pausedSince = pauseAt),
+      baseConfig(setupMillis = setup, pausedSince = epochMillis(2026, 5, 1, 10, 0)),
       emptyList(),
       epochMillis(2026, 5, 1, 12, 0),
       zone
     )
-    val paused = Co2WidgetProvider.buildWidgetState(pausedProj, 12 * 60, dateFmt)
-    assertEquals("PAUSED", paused.badgeText)
-    assertEquals("Resume", paused.pauseButtonText)
-    assertEquals("Empty: Paused", paused.emptyLabel)
-    assertTrue(paused.runwayText.contains("2.0h missed"))
+    assertEquals(WidgetTone.AMBER, Co2WidgetProvider.buildCompactWidgetState(pausedProj).tone)
 
-    // 6. Refill window open (200g remaining on 1500g bottle, cutoff = 150g, lead = 5d at ~8.64g/d -> ~43g lead)
+    // 4. Refill window open -> Amber tone
     val refillScale = LedgerEvent(
       id = 2L, cylinderId = 1L, timestampMillis = setup + 60_000L,
       eventType = LedgerEventType.SCALE_CALIBRATION, bps = 1.5,
       solenoidStartMinutes = 600, solenoidEndMinutes = 1080, scaleWeightGrams = 3350.0 + 180.0
     )
-    val refillProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setup), listOf(refillScale), setup + 60_000L, zone)
-    assertTrue(refillProj.isInRefillWindow && !refillProj.isBelowDangerThreshold)
-    val refill = Co2WidgetProvider.buildWidgetState(refillProj, 12 * 60, dateFmt)
-    assertEquals("REFILL", refill.badgeText)
-    assertEquals("Refill window open now", refill.runwayText)
+    val refillProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setupMillis = setup), listOf(refillScale), setup + 60_000L, zone)
+    val refillState = Co2WidgetProvider.buildCompactWidgetState(refillProj)
+    assertEquals(WidgetTone.AMBER, refillState.tone)
+    assertEquals("12%", refillState.readoutText)
 
-    // 7. Below safety cutoff (100g remaining < 150g cutoff)
-    val cutoffScale = refillScale.copy(scaleWeightGrams = 3350.0 + 100.0)
-    val cutoffProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setup), listOf(cutoffScale), setup + 60_000L, zone)
-    val cutoff = Co2WidgetProvider.buildWidgetState(cutoffProj, 12 * 60, dateFmt)
-    assertEquals("CUTOFF", cutoff.badgeText)
-    assertEquals(WidgetTone.CORAL, cutoff.badgeTone)
-    assertEquals("Below safety cutoff!", cutoff.runwayText)
+    // 5. Below safety cutoff -> Coral tone
+    val cutoffProj = Co2PhysicsEngine.evaluateLedger(
+      baseConfig(setupMillis = setup),
+      listOf(refillScale.copy(scaleWeightGrams = 3350.0 + 100.0)),
+      setup + 60_000L,
+      zone
+    )
+    val cutoffState = Co2WidgetProvider.buildCompactWidgetState(cutoffProj)
+    assertEquals(WidgetTone.CORAL, cutoffState.tone)
+    assertEquals("7%", cutoffState.readoutText)
 
-    // 8. Empty (0.3g remaining -> 0% and EMPTY) & <1% (5g remaining on 1500g)
-    val tinyEmptyScale = refillScale.copy(scaleWeightGrams = 3350.3)
-    val tinyEmptyProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setup), listOf(tinyEmptyScale), setup + 60_000L, zone)
-    val tinyEmpty = Co2WidgetProvider.buildWidgetState(tinyEmptyProj, 12 * 60, dateFmt)
-    assertEquals("EMPTY", tinyEmpty.badgeText)
-    assertEquals("0%", tinyEmpty.percentText)
-    assertEquals("Empty: Now", tinyEmpty.emptyLabel)
+    // 6. Sub-1% and Empty (0%)
+    val subOneProj = Co2PhysicsEngine.evaluateLedger(
+      baseConfig(setupMillis = setup),
+      listOf(refillScale.copy(scaleWeightGrams = 3355.0)),
+      setup + 60_000L,
+      zone
+    )
+    val subOneState = Co2WidgetProvider.buildCompactWidgetState(subOneProj)
+    assertEquals("<1%", subOneState.readoutText)
+    assertEquals(WidgetTone.CORAL, subOneState.tone)
 
-    val subOnePctScale = refillScale.copy(scaleWeightGrams = 3355.0)
-    val subOnePctProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setup), listOf(subOnePctScale), setup + 60_000L, zone)
-    val subOnePct = Co2WidgetProvider.buildWidgetState(subOnePctProj, 12 * 60, dateFmt)
-    assertEquals("<1%", subOnePct.percentText)
-    assertEquals("CUTOFF", subOnePct.badgeText)
-
-    // 9. Spare full
-    val spareProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setup, status = BottleStatus.SPARE_FULL), emptyList(), setup, zone)
-    val spare = Co2WidgetProvider.buildWidgetState(spareProj, 12 * 60, dateFmt)
-    assertEquals("SPARE", spare.badgeText)
-    assertEquals("Ready to swap", spare.emptyLabel)
-    assertFalse(spare.showPauseButton)
-
-    // 9b. Ready to activate
-    val readyProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setup, status = BottleStatus.READY), emptyList(), setup, zone)
-    val ready = Co2WidgetProvider.buildWidgetState(readyProj, 12 * 60, dateFmt)
-    assertEquals("READY", ready.badgeText)
-    assertEquals(WidgetTone.CYAN, ready.badgeTone)
-    assertEquals(WidgetTone.CYAN, ready.percentTone)
-    assertEquals("Ready to activate on tank", ready.runwayText)
-    assertEquals("Not active yet", ready.emptyLabel)
-    assertFalse(ready.showPauseButton)
-
-    // 10. Needs refill
-    val needsRefillProj = Co2PhysicsEngine.evaluateLedger(baseConfig(setup, status = BottleStatus.NEEDS_REFILL), emptyList(), setup, zone)
-    val needsRefill = Co2WidgetProvider.buildWidgetState(needsRefillProj, 12 * 60, dateFmt)
-    assertEquals("EMPTY", needsRefill.badgeText)
-    assertEquals("Empty: Refill", needsRefill.emptyLabel)
-    assertFalse(needsRefill.showPauseButton)
+    val emptyProj = Co2PhysicsEngine.evaluateLedger(
+      baseConfig(setupMillis = setup),
+      listOf(refillScale.copy(scaleWeightGrams = 3350.3)),
+      setup + 60_000L,
+      zone
+    )
+    val emptyState = Co2WidgetProvider.buildCompactWidgetState(emptyProj)
+    assertEquals("0%", emptyState.readoutText)
+    assertEquals(WidgetTone.CORAL, emptyState.tone)
   }
 
   @Test
-  fun widgetOneTapPauseAndResumePersistsThroughRepository() = runBlocking {
-    val repo = Co2Repository(context, Dispatchers.Unconfined)
-    val setup = System.currentTimeMillis() - 3_600_000L
-    repo.addNewCylinder(baseConfig(setupMillis = setup))
-    assertFalse(repo.refreshProjection()!!.isPaused)
+  fun verticalAndHorizontalRenderersProduceValidBitmapsAndRemoteViews() {
+    val activeState = CompactWidgetState(
+      isActive = true,
+      activeCylinderId = 42L,
+      fillFraction = 0.68f,
+      dangerThresholdFraction = 0.10f,
+      percentDigits = "68",
+      showPercentSign = true,
+      tone = WidgetTone.EMERALD
+    )
+    val inactiveState = Co2WidgetProvider.buildCompactWidgetState(null)
 
-    val provider = Co2WidgetProvider()
-    val toggleIntent = Intent(Co2WidgetProvider.ACTION_WIDGET_TOGGLE_PAUSE)
+    for (orientation in GaugeOrientation.entries) {
+      val activeBitmap = Co2WidgetGaugeRenderer.renderGaugeBitmap(context, activeState, orientation, 60f, 120f)
+      assertTrue(activeBitmap.width > 0 && activeBitmap.height > 0)
 
-    // Tap 1: Pause
-    provider.onReceive(context, toggleIntent)
-    var waited = 0
-    while (repo.getConfig()?.isPaused != true && waited < 60) {
-      Thread.sleep(50)
-      waited++
+      val inactiveBitmap = Co2WidgetGaugeRenderer.renderGaugeBitmap(context, inactiveState, orientation, 140f, 18f)
+      assertTrue(inactiveBitmap.width > 0 && inactiveBitmap.height > 0)
+
+      val views = Co2WidgetProvider.buildRemoteViews(context, activeState, orientation, Bundle())
+      assertNotNull(views)
     }
-    val pausedProj = repo.refreshProjection()!!
-    assertTrue("First widget tap must pause active cylinder", pausedProj.isPaused)
-    assertEquals("Resume", Co2WidgetProvider.buildWidgetState(pausedProj, 12 * 60, dateFmt).pauseButtonText)
 
-    // Tap 2: Resume
-    provider.onReceive(context, toggleIntent)
-    waited = 0
-    while (repo.getConfig()?.isPaused != false && waited < 60) {
-      Thread.sleep(50)
-      waited++
-    }
-    val resumedProj = repo.refreshProjection()!!
-    assertFalse("Second widget tap must resume active cylinder", resumedProj.isPaused)
-    assertEquals("Pause", Co2WidgetProvider.buildWidgetState(resumedProj, 12 * 60, dateFmt).pauseButtonText)
+    val launchIntent = Co2WidgetProvider.createLaunchIntent(context, 42L)
+    assertTrue(launchIntent.getBooleanExtra(MainActivity.EXTRA_OPEN_ACTIVE_CYLINDER, false))
+    assertEquals(42L, launchIntent.getLongExtra(MainActivity.EXTRA_TARGET_CYLINDER_ID, -1L))
   }
 }

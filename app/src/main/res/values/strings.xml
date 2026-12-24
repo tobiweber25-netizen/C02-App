@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">CO2 Cylinder Tracker</string>
-    <string name="widget_description">Live aquarium CO2 reserve, refill countdown, and 1-tap pause toggle</string>
+    <string name="widget_vertical_label">CO2 Fill · Vertical</string>
+    <string name="widget_vertical_description">Compact vertical fill gauge for the active CO2 cylinder</string>
+    <string name="widget_horizontal_label">CO2 Fill · Horizontal</string>
+    <string name="widget_horizontal_description">Compact horizontal fill bar for the active CO2 cylinder</string>
 </resources>

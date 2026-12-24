@@ -44,6 +44,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.aquarium.co2tracker.WidgetLaunchRequest
 import com.aquarium.co2tracker.domain.BottleStatus
 import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.CylinderProjection
@@ -59,7 +60,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun MainScreen(
   modifier: Modifier = Modifier,
-  viewModel: Co2ViewModel = viewModel()
+  viewModel: Co2ViewModel = viewModel(),
+  widgetLaunchRequest: WidgetLaunchRequest? = null
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
@@ -130,6 +132,12 @@ fun MainScreen(
       if (!hasPermission) {
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
       }
+    }
+  }
+
+  LaunchedEffect(widgetLaunchRequest?.token) {
+    if (widgetLaunchRequest != null) {
+      viewModel.openActiveCylinderFromWidget(widgetLaunchRequest.targetCylinderId)
     }
   }
 

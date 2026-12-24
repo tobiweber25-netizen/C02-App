@@ -346,6 +346,37 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun openActiveCylinderFromWidget(targetCylinderId: Long? = null) {
+    viewModelScope.launch {
+      val allConfigs = repository.getAllConfigs()
+      val activeTarget = targetCylinderId?.let { id ->
+        allConfigs.firstOrNull { it.id == id && it.bottleStatus == BottleStatus.ACTIVE }
+      } ?: allConfigs.firstOrNull { it.isSelected && it.bottleStatus == BottleStatus.ACTIVE }
+        ?: allConfigs.firstOrNull { it.bottleStatus == BottleStatus.ACTIVE }
+
+      if (activeTarget != null && !activeTarget.isSelected) {
+        repository.selectCylinder(activeTarget.id)
+      }
+
+      syncFullState(
+        clearLoading = true,
+        closeDialogs = {
+          it.copy(
+            activeTab = DashboardTab.DASHBOARD,
+            showBpsDialog = false,
+            showScheduleDialog = false,
+            showDowntimeDialog = false,
+            showScaleCalibrationDialog = false,
+            showSetupDialog = false,
+            showSettingsDialog = false,
+            showBottleFleetSheet = false,
+            activatingCylinderId = null
+          )
+        }
+      )
+    }
+  }
+
   fun swapToSpareBottle(spareCylinderId: Long, carryCalibration: Boolean = true) {
     viewModelScope.launch {
       val allBefore = repository.getAllConfigs()
