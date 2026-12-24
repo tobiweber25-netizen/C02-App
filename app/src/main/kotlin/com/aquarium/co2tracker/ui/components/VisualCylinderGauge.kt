@@ -10,7 +10,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -31,8 +30,6 @@ import com.aquarium.co2tracker.domain.BottleStatus
 import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.CylinderProjection
 import com.aquarium.co2tracker.ui.theme.*
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.roundToInt
@@ -41,34 +38,32 @@ import kotlin.math.sin
 private data class BubbleSeed(
   val xFraction: Float,
   val phaseOffset: Float,
-  val speedFactor: Float,
+  val cyclesPerLoop: Int,
   val radiusScale: Float,
   val swayAmplitude: Float
 )
 
+// Integer cyclesPerLoop ensures every bubble completes exact full cycles when bubbleProgress wraps 1 -> 0
 private val VesselBubbleSeeds = listOf(
-  BubbleSeed(0.18f, 0.05f, 0.90f, 0.70f, 0.015f),
-  BubbleSeed(0.28f, 0.42f, 1.15f, 1.00f, 0.020f),
-  BubbleSeed(0.36f, 0.77f, 0.80f, 0.55f, 0.012f),
-  BubbleSeed(0.45f, 0.21f, 1.25f, 1.15f, 0.018f),
-  BubbleSeed(0.52f, 0.63f, 0.95f, 0.75f, 0.016f),
-  BubbleSeed(0.61f, 0.11f, 1.10f, 0.90f, 0.022f),
-  BubbleSeed(0.68f, 0.54f, 0.85f, 0.60f, 0.014f),
-  BubbleSeed(0.74f, 0.89f, 1.30f, 1.05f, 0.019f),
-  BubbleSeed(0.81f, 0.33f, 0.92f, 0.65f, 0.013f),
-  BubbleSeed(0.41f, 0.94f, 1.05f, 0.50f, 0.010f),
-  BubbleSeed(0.58f, 0.47f, 1.20f, 0.80f, 0.017f),
-  BubbleSeed(0.24f, 0.68f, 0.88f, 0.55f, 0.012f)
+  BubbleSeed(0.18f, 0.05f, 2, 0.70f, 0.015f),
+  BubbleSeed(0.28f, 0.42f, 3, 1.00f, 0.020f),
+  BubbleSeed(0.36f, 0.77f, 2, 0.55f, 0.012f),
+  BubbleSeed(0.45f, 0.21f, 3, 1.15f, 0.018f),
+  BubbleSeed(0.52f, 0.63f, 2, 0.75f, 0.016f),
+  BubbleSeed(0.61f, 0.11f, 3, 0.90f, 0.022f),
+  BubbleSeed(0.68f, 0.54f, 2, 0.60f, 0.014f),
+  BubbleSeed(0.74f, 0.89f, 3, 1.05f, 0.019f),
+  BubbleSeed(0.81f, 0.33f, 2, 0.65f, 0.013f),
+  BubbleSeed(0.41f, 0.94f, 3, 0.50f, 0.010f),
+  BubbleSeed(0.58f, 0.47f, 3, 0.80f, 0.017f),
+  BubbleSeed(0.24f, 0.68f, 2, 0.55f, 0.012f)
 )
 
 @Composable
 fun VisualCylinderGauge(
   projection: CylinderProjection,
   modifier: Modifier = Modifier,
-  nowMinuteOfDay: Int = currentLocalMinuteOfDay(),
-  bottleCount: Int = 1,
-  needsRefillCount: Int = 0,
-  onOpenFleetClick: (() -> Unit)? = null
+  nowMinuteOfDay: Int = currentLocalMinuteOfDay()
 ) {
   val targetFill = (projection.remainingTotalPercent / 100.0).toFloat().coerceIn(0f, 1f)
   val animatedFill by animateFloatAsState(
@@ -96,7 +91,7 @@ fun VisualCylinderGauge(
     initialValue = 0f,
     targetValue = 1f,
     animationSpec = infiniteRepeatable(
-      animation = tween(durationMillis = cycleDurationMs, easing = LinearEasing),
+      animation = tween(durationMillis = cycleDurationMs * 2, easing = LinearEasing),
       repeatMode = RepeatMode.Restart
     ),
     label = "pearlingStream"
@@ -179,7 +174,7 @@ fun VisualCylinderGauge(
           val x = fraction * w
           val waveY = surfaceBaseY +
             sin(fraction * 2.0 * PI + wavePhase).toFloat() * waveAmp +
-            sin(fraction * 4.0 * PI - wavePhase * 1.4f).toFloat() * (waveAmp * 0.45f)
+            sin(fraction * 4.0 * PI - wavePhase * 2.0f).toFloat() * (waveAmp * 0.45f)
           lineTo(x, waveY)
         }
         lineTo(w, h)
@@ -221,7 +216,7 @@ fun VisualCylinderGauge(
           val x = fraction * w
           val waveY = surfaceBaseY +
             sin(fraction * 2.0 * PI + wavePhase).toFloat() * waveAmp +
-            sin(fraction * 4.0 * PI - wavePhase * 1.4f).toFloat() * (waveAmp * 0.45f)
+            sin(fraction * 4.0 * PI - wavePhase * 2.0f).toFloat() * (waveAmp * 0.45f)
           if (i == 0) moveTo(x, waveY) else lineTo(x, waveY)
         }
       }
@@ -267,7 +262,7 @@ fun VisualCylinderGauge(
       val visibleBubbles = if (isDosingNow) VesselBubbleSeeds.size else 6
       for (i in 0 until visibleBubbles) {
         val seed = VesselBubbleSeeds[i]
-        val localProgress = (bubbleProgress * seed.speedFactor + seed.phaseOffset) % 1f
+        val localProgress = (bubbleProgress * seed.cyclesPerLoop + seed.phaseOffset) % 1f
         val bubbleY = tankBottomY - localProgress * liquidHeight
         val swayX = sin(localProgress * 3.0 * PI + seed.phaseOffset * 6.0).toFloat() * w * seed.swayAmplitude
         val bubbleX = w * seed.xFraction + swayX
@@ -327,132 +322,73 @@ fun VisualCylinderGauge(
       }
     }
 
-    // Foreground Sculptural Telemetry Layer
+    // Foreground Minimal Telemetry Layer
     Column(
       modifier = Modifier
         .fillMaxWidth()
         .padding(Spacing.lg),
       verticalArrangement = Arrangement.SpaceBetween
     ) {
-      // Top Instrument Bar: Cylinder Name + Live Dosing & Calibration Pills
+      // Quiet Top Instrument Row: Live State Context + Single Status Pill
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Column(
-          modifier = Modifier
-            .weight(1f)
-            .then(
-              if (onOpenFleetClick != null) Modifier.clickable(onClick = onOpenFleetClick) else Modifier
-            )
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
-          ) {
-            Text(
-              text = projection.config.cylinderName,
-              style = AquaTextStyles.cardTitle,
-              color = InkPrimary
-            )
-            if (onOpenFleetClick != null) {
-              AquaStatusPill(
-                label = when {
-                  needsRefillCount > 0 -> "$bottleCount • $needsRefillCount REFILL"
-                  bottleCount > 1 -> "$bottleCount BOTTLES"
-                  else -> "FLEET"
-                },
-                accentColor = if (needsRefillCount > 0) DropCheckerAmber else StarphireCyan,
-                showPulseDot = needsRefillCount > 0
-              )
-            }
+        Text(
+          text = when {
+            projection.config.bottleStatus == BottleStatus.READY -> "Not active"
+            projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Full spare"
+            projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> "Needs refill"
+            projection.isEmpty -> "Empty"
+            projection.isPaused -> String.format(Locale.US, "Paused · %.1fh", projection.pausedMissedSolenoidHours)
+            !projection.hasActiveBurn -> "0 BPS"
+            isDosingNow -> "${Co2DisplayFormat.formatBps(projection.currentBps)} BPS"
+            else -> "ON ${formatMinuteOfDay(projection.currentStartMinutes)}"
+          },
+          style = AquaTextStyles.monoBody,
+          color = when {
+            projection.isPaused -> DropCheckerAmber
+            projection.isBelowDangerThreshold || projection.isEmpty -> DropCheckerCoral
+            else -> InkSecondary
           }
-          Spacer(modifier = Modifier.height(Spacing.xxs))
-          val pauseTimeStr = projection.pausedSinceMillis?.let {
-            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it))
+        )
+
+        AquaStatusPill(
+          label = when {
+            projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> "EMPTY"
+            projection.config.bottleStatus == BottleStatus.READY -> "NOT ACTIVE"
+            projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "SPARE"
+            projection.isPaused -> "PAUSED"
+            !projection.hasActiveBurn -> "PAUSED"
+            projection.isBelowDangerThreshold -> "LOW GAS"
+            isDosingNow -> "RUNNING"
+            else -> "TIMER OFF"
+          },
+          accentColor = when {
+            projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> DropCheckerCoral
+            projection.config.bottleStatus == BottleStatus.READY -> StarphireCyan
+            projection.config.bottleStatus == BottleStatus.SPARE_FULL -> StarphireCyan
+            projection.isPaused -> DropCheckerAmber
+            !projection.hasActiveBurn -> DropCheckerAqua
+            projection.isBelowDangerThreshold -> DropCheckerCoral
+            isDosingNow -> PearlEmerald
+            else -> StarphireCyan
           }
-          Text(
-            text = when {
-              projection.config.bottleStatus == BottleStatus.READY -> "Ready to install • tap Activate when live"
-              projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "Full spare ready • tap fleet to swap in"
-              projection.config.bottleStatus == BottleStatus.NEEDS_REFILL -> "Marked empty • awaiting refill"
-              projection.isEmpty -> "Empty • weigh canister now"
-              projection.isPaused && pauseTimeStr != null ->
-                String.format(Locale.US, "Paused since %s • %.1fh missed", pauseTimeStr, projection.pausedMissedSolenoidHours)
-              !projection.hasActiveBurn -> "Paused • 0 BPS"
-              projection.isBelowDangerThreshold && isDosingNow ->
-                "Below cutoff • dosing ${Co2DisplayFormat.formatBps(projection.currentBps)} BPS"
-              projection.isBelowDangerThreshold -> "Below cutoff • refill now"
-              isDosingNow -> "Active • ${Co2DisplayFormat.formatBps(projection.currentBps)} BPS"
-              else -> "Standby • ON ${formatMinuteOfDay(projection.currentStartMinutes)}"
-            },
-            style = AquaTextStyles.caption,
-            color = when {
-              projection.isPaused -> DropCheckerAmber
-              projection.isBelowDangerThreshold || projection.isEmpty -> DropCheckerCoral
-              else -> InkSecondary
-            }
-          )
-        }
-
-        Spacer(modifier = Modifier.width(Spacing.sm))
-
-        Column(
-          horizontalAlignment = Alignment.End,
-          verticalArrangement = Arrangement.spacedBy(Spacing.xs)
-        ) {
-          AquaStatusPill(
-            label = when {
-              projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> "EMPTY"
-              projection.config.bottleStatus == BottleStatus.READY -> "READY"
-              projection.config.bottleStatus == BottleStatus.SPARE_FULL -> "SPARE"
-              projection.isPaused -> "PAUSED"
-              !projection.hasActiveBurn -> "0 BPS"
-              projection.isBelowDangerThreshold -> "CUTOFF"
-              isDosingNow -> "DOSING"
-              else -> "STANDBY"
-            },
-            accentColor = when {
-              projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> DropCheckerCoral
-              projection.config.bottleStatus == BottleStatus.READY -> StarphireCyan
-              projection.config.bottleStatus == BottleStatus.SPARE_FULL -> StarphireCyan
-              projection.isPaused -> DropCheckerAmber
-              !projection.hasActiveBurn -> DropCheckerAqua
-              projection.isBelowDangerThreshold -> DropCheckerCoral
-              isDosingNow -> PearlEmerald
-              else -> StarphireCyan
-            }
-          )
-          AquaStatusPill(
-            label = when {
-              projection.isUsingCarriedCalibration -> "CARRIED RATE"
-              projection.isScaleCalibrated -> "SCALE LOCKED"
-              else -> "GAS LAW"
-            },
-            accentColor = if (projection.isScaleCalibrated) DropCheckerOptimal else DropCheckerAqua,
-            showPulseDot = false
-          )
-        }
+        )
       }
 
-      Spacer(modifier = Modifier.height(Spacing.xl))
+      Spacer(modifier = Modifier.height(Spacing.xxl))
 
-      // Sculptural Hero Metric Readout
+      // Undisputed Focal Point: Remaining Percentage & Net CO2 Mass
       Column(
         modifier = Modifier
           .fillMaxWidth()
           .padding(end = Spacing.xl)
       ) {
-        Text(
-          text = "CO2 RESERVE",
-          style = AquaTextStyles.sectionOverline,
-          color = InkSecondary
-        )
-        Spacer(modifier = Modifier.height(Spacing.xxs))
         Row(
           verticalAlignment = Alignment.Bottom,
-          horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+          horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
         ) {
           val percentDisplay = Co2DisplayFormat.formatRemainingPercent(projection)
           Text(
@@ -472,45 +408,24 @@ fun VisualCylinderGauge(
 
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+          horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
         ) {
           Text(
-            text = String.format(
-              Locale.US,
-              "%,dg",
-              projection.remainingCo2Grams.roundToInt()
-            ),
+            text = String.format(Locale.US, "%,d", projection.remainingCo2Grams.roundToInt()),
             style = AquaTextStyles.monoLarge,
             color = InkPrimary
           )
           Text(
-            text = String.format(
-              Locale.US,
-              "/ %,dg net CO2",
-              projection.config.initialNetCo2Grams.roundToInt()
-            ),
+            text = String.format(Locale.US, "/ %,d g", projection.config.initialNetCo2Grams.roundToInt()),
             style = AquaTextStyles.monoBody,
             color = InkSecondary
           )
         }
-
-        Spacer(modifier = Modifier.height(Spacing.xxs))
-
-        Text(
-          text = String.format(
-            Locale.US,
-            "Usable above %d%% cutoff: %,dg",
-            projection.config.dangerThresholdPercent.roundToInt(),
-            projection.usableRemainingGrams.roundToInt()
-          ),
-          style = AquaTextStyles.caption,
-          color = if (projection.isBelowDangerThreshold) DropCheckerCoral else InkTertiary
-        )
       }
 
-      Spacer(modifier = Modifier.height(Spacing.xl))
+      Spacer(modifier = Modifier.height(Spacing.xxl))
 
-      // Recessed Bottom Scale Weight Snapshot Well
+      // Minimal Recessed Weight Strip
       GlassInsetWell(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = Radius.md,
@@ -523,8 +438,8 @@ fun VisualCylinderGauge(
           verticalAlignment = Alignment.CenterVertically
         ) {
           HeroFootMetric(
-            label = "EST. SCALE",
-            value = String.format(Locale.US, "~%,dg", estimatedGrossGrams.roundToInt()),
+            label = "EST. WEIGHT",
+            value = String.format(Locale.US, "~%,d g", estimatedGrossGrams.roundToInt()),
             valueColor = InkPrimary
           )
           Box(
@@ -535,11 +450,11 @@ fun VisualCylinderGauge(
           )
           HeroFootMetric(
             label = if (projection.config.includeRegulatorWeight && projection.config.regulatorWeightGrams > 0.0) {
-              "TARE + REG"
+              "EMPTY + REG"
             } else {
-              "EMPTY TARE"
+              "EMPTY"
             },
-            value = String.format(Locale.US, "%,dg", projection.config.effectiveTareWeightGrams.roundToInt()),
+            value = String.format(Locale.US, "%,d g", projection.config.effectiveTareWeightGrams.roundToInt()),
             valueColor = InkSecondary
           )
           Box(
@@ -549,8 +464,8 @@ fun VisualCylinderGauge(
               .background(StarphireRimSubtle)
           )
           HeroFootMetric(
-            label = "EOTD FLOOR",
-            value = String.format(Locale.US, "%,dg", projection.config.dangerThresholdGrams.roundToInt()),
+            label = "FLOOR",
+            value = String.format(Locale.US, "%,d g", projection.config.dangerThresholdGrams.roundToInt()),
             valueColor = if (projection.isBelowDangerThreshold) DropCheckerCoral else DropCheckerAmber
           )
         }

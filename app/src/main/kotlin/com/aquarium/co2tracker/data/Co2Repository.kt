@@ -407,16 +407,13 @@ class Co2Repository(
     val db = dbHelper.writableDatabase
     db.beginTransaction()
     try {
-      val all = getAllConfigsInternal(db)
-      if (all.size > 1) {
-        db.delete("ledger_events", "cylinder_id = ?", arrayOf(cylinderId.toString()))
-        db.delete("cylinder_config", "id = ?", arrayOf(cylinderId.toString()))
-        val remaining = getAllConfigsInternal(db)
-        if (remaining.none { it.isSelected } && remaining.isNotEmpty()) {
-          val nextSelected = remaining.firstOrNull { it.bottleStatus == BottleStatus.ACTIVE } ?: remaining.first()
-          val cv = ContentValues().apply { put("is_selected", 1) }
-          db.update("cylinder_config", cv, "id = ?", arrayOf(nextSelected.id.toString()))
-        }
+      db.delete("ledger_events", "cylinder_id = ?", arrayOf(cylinderId.toString()))
+      db.delete("cylinder_config", "id = ?", arrayOf(cylinderId.toString()))
+      val remaining = getAllConfigsInternal(db)
+      if (remaining.none { it.isSelected } && remaining.isNotEmpty()) {
+        val nextSelected = remaining.firstOrNull { it.bottleStatus == BottleStatus.ACTIVE } ?: remaining.first()
+        val cv = ContentValues().apply { put("is_selected", 1) }
+        db.update("cylinder_config", cv, "id = ?", arrayOf(nextSelected.id.toString()))
       }
       db.setTransactionSuccessful()
     } finally {

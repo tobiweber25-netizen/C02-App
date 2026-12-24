@@ -47,8 +47,8 @@ import kotlin.math.roundToInt
 
 private enum class BpsInputMode(val label: String) {
   MANUAL("Manual"),
-  TAP_MEASURE("Tap to Count"),
-  PACE_GUIDE("Pace Guide")
+  TAP_MEASURE("Tap"),
+  PACE_GUIDE("Pulse")
 }
 
 @Composable
@@ -80,9 +80,8 @@ fun BpsUpdateDialog(
     )
   }
   val isValid = validation.isValid
-  val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+  val dateFormatter = remember { SimpleDateFormat("dd MMM", Locale.getDefault()) }
 
-  // Visual + tactile pace guide metronome at the exact selected BPS
   LaunchedEffect(inputMode, currentBps, isValid) {
     if (inputMode == BpsInputMode.PACE_GUIDE && isValid && currentBps >= 0.2) {
       val periodMs = (1000.0 / currentBps.coerceIn(0.2, 8.0)).toLong().coerceIn(125L, 5000L)
@@ -99,12 +98,7 @@ fun BpsUpdateDialog(
   }
 
   AquaModalSheet(
-    title = if (isActivationMode) "Activate Cylinder on Tank" else "Tune Bubble Rate",
-    subtitle = if (isActivationMode) {
-      "Starts live tracking from right now. Dial in your bubble rate now, or set 0 and tune it after."
-    } else {
-      "Currently ${Co2DisplayFormat.formatBps(projection.currentBps)} BPS. Gas consumed up to this minute is banked automatically."
-    },
+    title = if (isActivationMode) "Activate Cylinder" else "Bubble Rate",
     iconType = AquaIconType.BUBBLE_VALVE,
     accentColor = PearlEmerald,
     onDismiss = onDismiss
@@ -116,7 +110,6 @@ fun BpsUpdateDialog(
         .verticalScroll(rememberScrollState()),
       verticalArrangement = Arrangement.spacedBy(Spacing.md)
     ) {
-      // Mode Switcher: Manual | Tap to Count | Pace Guide
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
@@ -134,7 +127,6 @@ fun BpsUpdateDialog(
 
       when (inputMode) {
         BpsInputMode.MANUAL -> {
-          // Tactile Needle-Valve Stepper Pills
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
@@ -163,7 +155,14 @@ fun BpsUpdateDialog(
           OutlinedTextField(
             value = bpsText,
             onValueChange = { bpsText = it },
-            label = { Text("Bubbles Per Second (BPS)") },
+            label = { Text("Rate") },
+            placeholder = { Text("1.5") },
+            suffix = { AquaUnitSuffix("BPS") },
+            supportingText = if (bpsText.isNotBlank() && validation.errorMessage != null) {
+              { Text(text = validation.errorMessage, style = AquaTextStyles.caption, color = DropCheckerCoral) }
+            } else {
+              null
+            },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             isError = bpsText.isNotBlank() && !isValid,
@@ -171,17 +170,9 @@ fun BpsUpdateDialog(
             modifier = Modifier.fillMaxWidth(),
             colors = aquaTextFieldColors(PearlEmerald)
           )
-          if (bpsText.isNotBlank() && validation.errorMessage != null) {
-            Text(
-              text = validation.errorMessage,
-              style = AquaTextStyles.caption,
-              color = DropCheckerCoral
-            )
-          }
         }
 
         BpsInputMode.TAP_MEASURE -> {
-          // Musician-style Tap-to-Measure Bubble Counter Pad
           val tapShape = RoundedCornerShape(Radius.lg)
           Box(
             modifier = Modifier
@@ -189,10 +180,7 @@ fun BpsUpdateDialog(
               .clip(tapShape)
               .background(
                 Brush.verticalGradient(
-                  listOf(
-                    PearlEmerald.copy(alpha = AlphaTokens.mediumTint),
-                    GlassWell
-                  )
+                  listOf(PearlEmerald.copy(alpha = AlphaTokens.mediumTint), GlassWell)
                 )
               )
               .border(
@@ -216,8 +204,8 @@ fun BpsUpdateDialog(
               AquaStatusPill(
                 label = when {
                   tapResult == null -> "TAP EACH BUBBLE"
-                  tapResult.isSteady -> "STEADY RHYTHM (${tapResult.tapCount} TAPS)"
-                  else -> "KEEP TAPPING (${tapResult.tapCount} TAPS)"
+                  tapResult.isSteady -> "STEADY (${tapResult.tapCount})"
+                  else -> "${tapResult.tapCount} TAPS"
                 },
                 accentColor = if (tapResult?.isSteady == true) DropCheckerOptimal else StarphireCyan,
                 showPulseDot = tapResult != null
@@ -227,12 +215,6 @@ fun BpsUpdateDialog(
                 text = if (tapResult != null) "${Co2DisplayFormat.formatBps(tapResult.bps)} BPS" else "Tap Here",
                 style = AquaTextStyles.displayNumber,
                 color = InkPrimary
-              )
-              Spacer(modifier = Modifier.height(Spacing.xxs))
-              Text(
-                text = "Tap in time with 5–8 rising bubbles to measure automatically",
-                style = AquaTextStyles.caption,
-                color = InkSecondary
               )
             }
           }
@@ -248,14 +230,13 @@ fun BpsUpdateDialog(
                   bpsText = Co2DisplayFormat.formatEditableDecimal(projection.currentBps)
                 }
               ) {
-                Text("Reset Taps", color = InkSecondary, style = AquaTextStyles.caption)
+                Text("Reset", color = InkSecondary, style = AquaTextStyles.caption)
               }
             }
           }
         }
 
         BpsInputMode.PACE_GUIDE -> {
-          // Visual + Haptic Metronome to dial needle valve to match target BPS
           GlassInsetWell(
             modifier = Modifier.fillMaxWidth(),
             borderColor = if (pacePulseOn) PearlEmerald else StarphireRimMid,
@@ -266,25 +247,15 @@ fun BpsUpdateDialog(
               horizontalAlignment = Alignment.CenterHorizontally
             ) {
               AquaStatusPill(
-                label = if (pacePulseOn) "BUBBLE PULSE" else "MATCH NEEDLE VALVE",
+                label = if (pacePulseOn) "PULSE" else "MATCH BUBBLES",
                 accentColor = if (pacePulseOn) PearlEmerald else StarphireCyan,
                 showPulseDot = pacePulseOn
               )
               Spacer(modifier = Modifier.height(Spacing.sm))
               Text(
-                text = "${Co2DisplayFormat.formatBps(currentBps)} BPS Target",
+                text = "${Co2DisplayFormat.formatBps(currentBps)} BPS",
                 style = AquaTextStyles.displayNumber,
                 color = if (pacePulseOn) PearlEmerald else InkPrimary
-              )
-              Spacer(modifier = Modifier.height(Spacing.xxs))
-              Text(
-                text = when {
-                  currentBps < 0.2 -> "Raise above 0.2 BPS to start pulse beat"
-                  currentBps > 8.0 -> "Visual pulse caps at 8.0 BPS"
-                  else -> "Turn your needle valve until real bubbles match the pulse beat"
-                },
-                style = AquaTextStyles.caption,
-                color = if (currentBps < 0.2 || currentBps > 8.0) DropCheckerAmber else InkSecondary
               )
               Spacer(modifier = Modifier.height(Spacing.md))
               Row(
@@ -316,7 +287,7 @@ fun BpsUpdateDialog(
         }
       }
 
-      // Live Mini Glass Bubble Counter + What-If Refill Date Impact Preview
+      // Live Bubble Counter + Runway Preview
       GlassInsetWell(
         modifier = Modifier.fillMaxWidth(),
         borderColor = PearlEmerald.copy(alpha = AlphaTokens.rimSoft),
@@ -330,20 +301,15 @@ fun BpsUpdateDialog(
           LiveBubbleCounterTube(bps = currentBps)
 
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
-            Text(
-              text = if (isActivationMode) "PROJECTED RUNWAY" else "WHAT-IF RUNWAY PREVIEW",
-              style = AquaTextStyles.monoMicro,
-              color = InkTertiary
-            )
             if (!isValid) {
               Text(
-                text = "Enter a valid bubble rate (0–50 BPS) to preview.",
+                text = "0 – 50 BPS",
                 style = AquaTextStyles.caption,
                 color = DropCheckerCoral
               )
             } else {
               Text(
-                text = String.format(Locale.US, "%.2f g / day", whatIf.newDailyBurnGrams),
+                text = String.format(Locale.US, "%.2f g/day", whatIf.newDailyBurnGrams),
                 style = AquaTextStyles.monoLarge,
                 color = PearlEmerald
               )
@@ -351,9 +317,9 @@ fun BpsUpdateDialog(
                 val hasDeltaBaseline = projection.hasActiveBurn || (projection.isPaused && projection.currentBps > 0.0)
                 val deltaDays = whatIf.cutoffDeltaDays.roundToInt()
                 val deltaTag = when {
-                  abs(deltaDays) == 0 -> "no change"
-                  deltaDays > 0 -> "+${deltaDays}d longer"
-                  else -> "${deltaDays}d earlier"
+                  abs(deltaDays) == 0 -> ""
+                  deltaDays > 0 -> " (+${deltaDays}d)"
+                  else -> " (${deltaDays}d)"
                 }
                 val deltaColor = when {
                   !hasDeltaBaseline -> InkPrimary
@@ -362,37 +328,24 @@ fun BpsUpdateDialog(
                   else -> InkSecondary
                 }
                 Text(
-                  text = if (hasDeltaBaseline) {
-                    "Cutoff: ${dateFormatter.format(Date(whatIf.newCutoffMillis))} ($deltaTag)"
-                  } else {
-                    "Cutoff: ${dateFormatter.format(Date(whatIf.newCutoffMillis))}"
-                  },
-                  style = AquaTextStyles.caption,
+                  text = "Cutoff ${dateFormatter.format(Date(whatIf.newCutoffMillis))}${if (hasDeltaBaseline) deltaTag else ""}",
+                  style = AquaTextStyles.monoCaption,
                   color = deltaColor
                 )
                 Text(
-                  text = "Empty (0g): ${dateFormatter.format(Date(whatIf.newEmptyMillis))}",
-                  style = AquaTextStyles.caption,
+                  text = "Empty ${dateFormatter.format(Date(whatIf.newEmptyMillis))}",
+                  style = AquaTextStyles.monoCaption,
                   color = InkSecondary
                 )
               } else if (currentBps > 0.0 && projection.isBelowDangerThreshold && !projection.isEmpty) {
                 Text(
-                  text = "Cutoff: Already below safety floor",
-                  style = AquaTextStyles.caption,
+                  text = "Empty ${dateFormatter.format(Date(whatIf.newEmptyMillis))}",
+                  style = AquaTextStyles.monoCaption,
                   color = DropCheckerCoral
-                )
-                Text(
-                  text = "Empty (0g): ${dateFormatter.format(Date(whatIf.newEmptyMillis))}",
-                  style = AquaTextStyles.caption,
-                  color = InkSecondary
                 )
               } else if (currentBps == 0.0) {
                 Text(
-                  text = if (isActivationMode) {
-                    "Activates at 0 BPS — tune bubble rate anytime after"
-                  } else {
-                    "Sets tracking to paused (0 BPS)"
-                  },
+                  text = "Paused (0 BPS)",
                   style = AquaTextStyles.caption,
                   color = StarphireCyan
                 )
@@ -402,11 +355,10 @@ fun BpsUpdateDialog(
         }
       }
 
-      // Optional Drop-Checker Tuning Note
       if (!isActivationMode) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
           Text(
-            text = "DROP CHECKER READING (OPTIONAL)",
+            text = "DROP CHECKER",
             style = AquaTextStyles.monoMicro,
             color = InkTertiary
           )
@@ -467,7 +419,7 @@ fun BpsUpdateDialog(
         )
       ) {
         Text(
-          text = if (isActivationMode) "Activate on Tank" else "Bank & Update",
+          text = if (isActivationMode) "Activate" else "Save",
           style = AquaTextStyles.bodySm,
           fontWeight = FontWeight.Bold
         )

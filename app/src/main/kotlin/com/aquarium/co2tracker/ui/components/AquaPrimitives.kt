@@ -14,8 +14,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -49,7 +52,12 @@ enum class AquaIconType {
   TRASH,
   CHECK_SHIELD,
   WARNING,
-  CHEVRON_RIGHT
+  CHEVRON_RIGHT,
+  CHEVRON_DOWN,
+  ARROW_BACK,
+  PLUS,
+  INFO,
+  EDIT
 }
 
 fun currentLocalMinuteOfDay(): Int {
@@ -201,7 +209,9 @@ fun AquaSectionHeader(
   title: String,
   modifier: Modifier = Modifier,
   trailingLabel: String? = null,
-  trailingColor: Color = InkTertiary
+  trailingColor: Color = InkTertiary,
+  infoTitle: String? = null,
+  infoMessage: String? = null
 ) {
   Row(
     modifier = modifier.fillMaxWidth(),
@@ -210,7 +220,8 @@ fun AquaSectionHeader(
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+      horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+      modifier = Modifier.weight(1f, fill = false)
     ) {
       Box(
         modifier = Modifier
@@ -223,6 +234,9 @@ fun AquaSectionHeader(
         style = AquaTextStyles.sectionOverline,
         color = InkSecondary
       )
+      if (infoTitle != null && infoMessage != null) {
+        AquaInfoButton(title = infoTitle, message = infoMessage)
+      }
     }
     if (trailingLabel != null) {
       Text(
@@ -231,6 +245,76 @@ fun AquaSectionHeader(
         color = trailingColor
       )
     }
+  }
+}
+
+@Composable
+fun AquaUnitSuffix(
+  unit: String,
+  color: Color = InkTertiary
+) {
+  Text(
+    text = unit,
+    style = AquaTextStyles.monoCaption,
+    color = color
+  )
+}
+
+@Composable
+fun AquaInfoButton(
+  title: String,
+  message: String,
+  modifier: Modifier = Modifier,
+  accentColor: Color = StarphireCyan
+) {
+  var showDialog by remember { mutableStateOf(false) }
+
+  Box(
+    modifier = modifier
+      .size(IconSize.xl)
+      .clip(CircleShape)
+      .clickable { showDialog = true },
+    contentAlignment = Alignment.Center
+  ) {
+    Box(
+      modifier = Modifier
+        .size(IconSize.md)
+        .clip(CircleShape)
+        .background(accentColor.copy(alpha = AlphaTokens.subtleTint))
+        .border(StrokeTokens.hairline, accentColor.copy(alpha = AlphaTokens.rimSoft), CircleShape),
+      contentAlignment = Alignment.Center
+    ) {
+      AquaIcon(type = AquaIconType.INFO, tint = accentColor, size = IconSize.xs)
+    }
+  }
+
+  if (showDialog) {
+    AlertDialog(
+      onDismissRequest = { showDialog = false },
+      shape = RoundedCornerShape(Radius.xl),
+      title = {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+        ) {
+          AquaIcon(type = AquaIconType.INFO, tint = accentColor, size = IconSize.sm)
+          Text(text = title, style = AquaTextStyles.cardTitle, color = InkPrimary)
+        }
+      },
+      text = {
+        Text(
+          text = message,
+          style = AquaTextStyles.bodySm,
+          color = InkSecondary
+        )
+      },
+      confirmButton = {
+        TextButton(onClick = { showDialog = false }) {
+          Text("Got it", color = accentColor, fontWeight = FontWeight.Bold)
+        }
+      },
+      containerColor = GlassSurfaceElevated
+    )
   }
 }
 
@@ -603,6 +687,46 @@ fun AquaIcon(
         }
         drawPath(chev, color = tint, style = stroke)
       }
+
+      AquaIconType.CHEVRON_DOWN -> {
+        val chev = Path().apply {
+          moveTo(w * 0.24f, h * 0.36f)
+          lineTo(w * 0.50f, h * 0.66f)
+          lineTo(w * 0.76f, h * 0.36f)
+        }
+        drawPath(chev, color = tint, style = stroke)
+      }
+
+      AquaIconType.ARROW_BACK -> {
+        val back = Path().apply {
+          moveTo(w * 0.62f, h * 0.22f)
+          lineTo(w * 0.32f, h * 0.50f)
+          lineTo(w * 0.62f, h * 0.78f)
+        }
+        drawPath(back, color = tint, style = stroke)
+      }
+
+      AquaIconType.PLUS -> {
+        drawLine(tint, Offset(w * 0.50f, h * 0.22f), Offset(w * 0.50f, h * 0.78f), stroke.width, StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.22f, h * 0.50f), Offset(w * 0.78f, h * 0.50f), stroke.width, StrokeCap.Round)
+      }
+
+      AquaIconType.INFO -> {
+        drawCircle(color = tint, radius = w * 0.085f, center = Offset(w * 0.50f, h * 0.28f))
+        drawLine(tint, Offset(w * 0.50f, h * 0.46f), Offset(w * 0.50f, h * 0.76f), stroke.width, StrokeCap.Round)
+      }
+
+      AquaIconType.EDIT -> {
+        val pen = Path().apply {
+          moveTo(w * 0.68f, h * 0.16f)
+          lineTo(w * 0.84f, h * 0.32f)
+          lineTo(w * 0.34f, h * 0.82f)
+          lineTo(w * 0.16f, h * 0.84f)
+          lineTo(w * 0.18f, h * 0.66f)
+          close()
+        }
+        drawPath(pen, color = tint, style = stroke)
+      }
     }
   }
 }
@@ -611,7 +735,7 @@ fun AquaIcon(
 @Composable
 fun AquaModalSheet(
   title: String,
-  subtitle: String,
+  subtitle: String? = null,
   iconType: AquaIconType,
   accentColor: Color = PearlEmerald,
   onDismiss: () -> Unit,
@@ -675,12 +799,14 @@ fun AquaModalSheet(
             style = AquaTextStyles.cardTitle,
             color = InkPrimary
           )
-          Spacer(modifier = Modifier.height(Spacing.xxs))
-          Text(
-            text = subtitle,
-            style = AquaTextStyles.caption,
-            color = InkSecondary
-          )
+          if (!subtitle.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(Spacing.xxs))
+            Text(
+              text = subtitle,
+              style = AquaTextStyles.caption,
+              color = InkSecondary
+            )
+          }
         }
       }
 

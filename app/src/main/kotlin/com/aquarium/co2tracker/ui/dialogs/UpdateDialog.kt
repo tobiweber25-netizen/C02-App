@@ -33,8 +33,7 @@ fun UpdateDialog(
   onInstallApk: () -> Unit
 ) {
   AquaModalSheet(
-    title = "Wireless App Update",
-    subtitle = "Direct GitHub Release delivery for AquaCO2 Pulse",
+    title = "App Update",
     iconType = AquaIconType.OTA_UPDATE,
     accentColor = StarphireCyan,
     onDismiss = onDismiss
@@ -121,7 +120,7 @@ private fun CheckingContent() {
       modifier = Modifier.size(IconSize.xl)
     )
     Text(
-      text = "Checking GitHub Releases...",
+      text = "Checking for updates...",
       style = AquaTextStyles.body,
       color = InkPrimary
     )
@@ -140,13 +139,13 @@ private fun UpToDateContent(
   ) {
     UpdateStateMedallion(iconType = AquaIconType.CHECK_SHIELD, accent = DropCheckerOptimal)
     Text(
-      text = "You're Up to Date",
+      text = "Up to Date",
       style = AquaTextStyles.cardTitle,
       color = InkPrimary
     )
     Text(
-      text = "Version $currentVersion is the latest release.",
-      style = AquaTextStyles.bodySm,
+      text = "v$currentVersion",
+      style = AquaTextStyles.monoBody,
       textAlign = TextAlign.Center,
       color = InkSecondary
     )
@@ -264,7 +263,7 @@ private fun DownloadingContent(downloadState: UpdateDownloadState.Downloading) {
     verticalArrangement = Arrangement.spacedBy(Spacing.md)
   ) {
     Text(
-      text = "Downloading Release Package...",
+      text = "Downloading...",
       style = AquaTextStyles.cardTitle,
       color = InkPrimary
     )
@@ -302,15 +301,9 @@ private fun ReadyToInstallContent(
   ) {
     UpdateStateMedallion(iconType = AquaIconType.CHECK_SHIELD, accent = PearlEmerald)
     Text(
-      text = "Update Ready to Install",
+      text = "Ready to Install",
       style = AquaTextStyles.cardTitle,
       color = InkPrimary
-    )
-    Text(
-      text = "Your new release package is downloaded and verified.",
-      style = AquaTextStyles.bodySm,
-      textAlign = TextAlign.Center,
-      color = InkSecondary
     )
     Spacer(modifier = Modifier.height(Spacing.xs))
     if (!canInstallUnknownApps) {

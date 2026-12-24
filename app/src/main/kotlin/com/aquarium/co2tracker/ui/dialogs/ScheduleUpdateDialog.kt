@@ -58,11 +58,10 @@ fun ScheduleUpdateDialog(
     )
   }
   val previewDailyBurn = whatIf.newDailyBurnGrams
-  val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+  val dateFormatter = remember { SimpleDateFormat("dd MMM", Locale.getDefault()) }
 
   AquaModalSheet(
-    title = "Solenoid Photoperiod",
-    subtitle = "Past gas consumption is banked. Future depletion updates with the new daily window.",
+    title = "Daily Timer",
     iconType = AquaIconType.PHOTOPERIOD_ARC,
     accentColor = StarphireCyan,
     onDismiss = onDismiss
@@ -75,11 +74,7 @@ fun ScheduleUpdateDialog(
       verticalArrangement = Arrangement.spacedBy(Spacing.md)
     ) {
       Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-        Text(
-          text = "SOLENOID ON TIME (24H)",
-          style = AquaTextStyles.monoMicro,
-          color = InkTertiary
-        )
+        Text(text = "ON (24H)", style = AquaTextStyles.monoMicro, color = InkTertiary)
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -88,7 +83,9 @@ fun ScheduleUpdateDialog(
           OutlinedTextField(
             value = startHourText,
             onValueChange = { if (it.length <= 2) startHourText = it },
-            label = { Text("Hour (0-23)") },
+            label = { Text("Hour") },
+            placeholder = { Text("10") },
+            suffix = { AquaUnitSuffix("h") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             isError = validation.isStartHourError,
@@ -100,7 +97,9 @@ fun ScheduleUpdateDialog(
           OutlinedTextField(
             value = startMinText,
             onValueChange = { if (it.length <= 2) startMinText = it },
-            label = { Text("Min (0-59)") },
+            label = { Text("Min") },
+            placeholder = { Text("30") },
+            suffix = { AquaUnitSuffix("m") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             isError = validation.isStartMinuteError,
@@ -112,11 +111,7 @@ fun ScheduleUpdateDialog(
       }
 
       Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-        Text(
-          text = "SOLENOID OFF TIME (24H)",
-          style = AquaTextStyles.monoMicro,
-          color = InkTertiary
-        )
+        Text(text = "OFF (24H)", style = AquaTextStyles.monoMicro, color = InkTertiary)
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
@@ -125,7 +120,9 @@ fun ScheduleUpdateDialog(
           OutlinedTextField(
             value = endHourText,
             onValueChange = { if (it.length <= 2) endHourText = it },
-            label = { Text("Hour (0-23)") },
+            label = { Text("Hour") },
+            placeholder = { Text("18") },
+            suffix = { AquaUnitSuffix("h") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             isError = validation.isEndHourError,
@@ -137,7 +134,9 @@ fun ScheduleUpdateDialog(
           OutlinedTextField(
             value = endMinText,
             onValueChange = { if (it.length <= 2) endMinText = it },
-            label = { Text("Min (0-59)") },
+            label = { Text("Min") },
+            placeholder = { Text("00") },
+            suffix = { AquaUnitSuffix("m") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             isError = validation.isEndMinuteError,
@@ -149,14 +148,9 @@ fun ScheduleUpdateDialog(
       }
 
       if (validation.errorMessage != null) {
-        Text(
-          text = validation.errorMessage,
-          style = AquaTextStyles.caption,
-          color = DropCheckerCoral
-        )
+        Text(text = validation.errorMessage, style = AquaTextStyles.caption, color = DropCheckerCoral)
       }
 
-      // Live 24-Hour Photoperiod Visual Preview
       GlassInsetWell(
         modifier = Modifier.fillMaxWidth(),
         borderColor = StarphireCyan.copy(alpha = AlphaTokens.rimSoft),
@@ -169,13 +163,13 @@ fun ScheduleUpdateDialog(
             verticalAlignment = Alignment.CenterVertically
           ) {
             Text(
-              text = String.format(Locale.US, "%.2f hrs / day", previewActiveHours),
+              text = String.format(Locale.US, "%.1f h/day", previewActiveHours),
               style = AquaTextStyles.monoBody,
               fontWeight = FontWeight.SemiBold,
               color = StarphireCyan
             )
             Text(
-              text = String.format(Locale.US, "Burn %.2f g/day", previewDailyBurn),
+              text = String.format(Locale.US, "%.2f g/day", previewDailyBurn),
               style = AquaTextStyles.monoCaption,
               color = InkSecondary
             )
@@ -191,9 +185,9 @@ fun ScheduleUpdateDialog(
             val hasDeltaBaseline = projection.hasActiveBurn || (projection.isPaused && projection.currentBps > 0.0)
             val deltaDays = whatIf.cutoffDeltaDays.roundToInt()
             val deltaTag = when {
-              abs(deltaDays) == 0 -> "no change"
-              deltaDays > 0 -> "+${deltaDays}d longer"
-              else -> "${deltaDays}d earlier"
+              abs(deltaDays) == 0 -> ""
+              deltaDays > 0 -> " (+${deltaDays}d)"
+              else -> " (${deltaDays}d)"
             }
             val deltaColor = when {
               !hasDeltaBaseline -> InkPrimary
@@ -201,38 +195,27 @@ fun ScheduleUpdateDialog(
               deltaDays > 0 -> DropCheckerOptimal
               else -> InkSecondary
             }
-            Text(
-              text = if (hasDeltaBaseline) {
-                "New cutoff: ${dateFormatter.format(Date(whatIf.newCutoffMillis))} ($deltaTag)"
-              } else {
-                "New cutoff: ${dateFormatter.format(Date(whatIf.newCutoffMillis))}"
-              },
-              style = AquaTextStyles.caption,
-              color = deltaColor
-            )
-            Text(
-              text = "Estimated empty (0g): ${dateFormatter.format(Date(whatIf.newEmptyMillis))}",
-              style = AquaTextStyles.caption,
-              color = InkSecondary
-            )
-          } else if (projection.currentBps > 0.0 && projection.isBelowDangerThreshold && !projection.isEmpty) {
-            Spacer(modifier = Modifier.height(Spacing.sm))
-            Text(
-              text = "Already below safety floor",
-              style = AquaTextStyles.caption,
-              color = DropCheckerCoral
-            )
-            Text(
-              text = "Estimated empty (0g): ${dateFormatter.format(Date(whatIf.newEmptyMillis))}",
-              style = AquaTextStyles.caption,
-              color = InkSecondary
-            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+              Text(
+                text = "Cutoff ${dateFormatter.format(Date(whatIf.newCutoffMillis))}${if (hasDeltaBaseline) deltaTag else ""}",
+                style = AquaTextStyles.monoCaption,
+                color = deltaColor
+              )
+              Text(
+                text = "Empty ${dateFormatter.format(Date(whatIf.newEmptyMillis))}",
+                style = AquaTextStyles.monoCaption,
+                color = InkSecondary
+              )
+            }
           }
         }
       }
     }
 
-    Spacer(modifier = Modifier.height(Spacing.xl))
+    Spacer(modifier = Modifier.height(Spacing.lg))
 
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -260,7 +243,7 @@ fun ScheduleUpdateDialog(
         )
       ) {
         Text(
-          text = "Save & Recalculate",
+          text = "Save",
           style = AquaTextStyles.bodySm,
           fontWeight = FontWeight.Bold
         )

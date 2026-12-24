@@ -55,14 +55,14 @@ fun HistoryLogView(
       shape = RoundedCornerShape(Radius.xl),
       title = {
         Text(
-          text = "Delete Ledger Event?",
+          text = "Delete Event?",
           style = AquaTextStyles.cardTitle,
           color = InkPrimary
         )
       },
       text = {
         Text(
-          text = "Removing '${evt.eventType.displayTitle}' will automatically recalculate all past and future CO2 burn projections.",
+          text = "Remove '${evt.eventType.displayTitle}' and recalculate timeline?",
           style = AquaTextStyles.bodySm,
           color = InkSecondary
         )
@@ -79,10 +79,7 @@ fun HistoryLogView(
             contentColor = OnDropCheckerCritical
           )
         ) {
-          Text(
-            text = "Delete & Recalculate",
-            fontWeight = FontWeight.SemiBold
-          )
+          Text(text = "Delete", fontWeight = FontWeight.SemiBold)
         }
       },
       dismissButton = {
@@ -90,9 +87,7 @@ fun HistoryLogView(
           Text(text = "Cancel", color = InkSecondary)
         }
       },
-      containerColor = GlassSurfaceElevated,
-      titleContentColor = InkPrimary,
-      textContentColor = InkSecondary
+      containerColor = GlassSurfaceElevated
     )
   }
 
@@ -100,7 +95,6 @@ fun HistoryLogView(
     modifier = modifier.fillMaxSize(),
     verticalArrangement = Arrangement.spacedBy(Spacing.md)
   ) {
-    // Clean Segmented Switcher: Current Ledger | Past Refills Archive
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
@@ -108,35 +102,29 @@ fun HistoryLogView(
       FilterChip(
         selected = selectedSection == HistorySection.LEDGER,
         onClick = { selectedSection = HistorySection.LEDGER },
-        label = { Text("Current Ledger (${events.size})", style = AquaTextStyles.caption) },
+        label = { Text("Events (${events.size})", style = AquaTextStyles.caption) },
         colors = aquaChipColors(PearlEmerald),
         modifier = Modifier.weight(1f)
       )
       FilterChip(
         selected = selectedSection == HistorySection.ARCHIVE,
         onClick = { selectedSection = HistorySection.ARCHIVE },
-        label = { Text("Past Refills (${refillArchive.size})", style = AquaTextStyles.caption) },
+        label = { Text("Refills (${refillArchive.size})", style = AquaTextStyles.caption) },
         colors = aquaChipColors(StarphireCyan),
         modifier = Modifier.weight(1f)
       )
     }
 
     if (selectedSection == HistorySection.LEDGER) {
-      AquaSectionHeader(
-        title = "Immutable Event Ledger",
-        trailingLabel = "${events.size} RECORDS",
-        trailingColor = PearlEmerald
-      )
-
       if (events.isEmpty()) {
         EmptyHistoryCard(
-          title = "No Ledger Entries Yet",
-          subtitle = "Every bubble-rate tweak, timer update, downtime pause, and scale weigh-in is logged here automatically."
+          title = "No Events",
+          subtitle = "Rate, timer, downtime, and scale logs appear here."
         )
       } else {
         LazyColumn(
           modifier = Modifier.fillMaxSize(),
-          contentPadding = PaddingValues(bottom = Spacing.dockClearance)
+          contentPadding = PaddingValues(bottom = Spacing.screenBottomClearance)
         ) {
           itemsIndexed(events, key = { _, item -> item.id }) { index, event ->
             LedgerTimelineRow(
@@ -150,16 +138,10 @@ fun HistoryLogView(
         }
       }
     } else {
-      AquaSectionHeader(
-        title = "Completed Refill Archive",
-        trailingLabel = "${refillArchive.size} CYCLES",
-        trailingColor = StarphireCyan
-      )
-
       if (refillArchive.isEmpty()) {
         EmptyHistoryCard(
-          title = "No Archived Refills Yet",
-          subtitle = "When you refill a cylinder or swap in a spare, your finished fill automatically archives here with total days lasted and cost per month."
+          title = "No Past Refills",
+          subtitle = "Completed cylinder cycles are saved here."
         )
       } else {
         val avgDays = refillArchive.map { it.durationDays }.average()
@@ -168,8 +150,8 @@ fun HistoryLogView(
 
         LazyColumn(
           modifier = Modifier.fillMaxSize(),
-          verticalArrangement = Arrangement.spacedBy(Spacing.md),
-          contentPadding = PaddingValues(bottom = Spacing.dockClearance)
+          verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+          contentPadding = PaddingValues(bottom = Spacing.screenBottomClearance)
         ) {
           item {
             GlassInsetWell(
@@ -182,17 +164,17 @@ fun HistoryLogView(
                 horizontalArrangement = Arrangement.SpaceBetween
               ) {
                 Column {
-                  Text("AVG FILL LIFESPAN", style = AquaTextStyles.monoMicro, color = InkTertiary)
+                  Text("AVG LIFESPAN", style = AquaTextStyles.monoMicro, color = InkTertiary)
                   Spacer(modifier = Modifier.height(Spacing.xxs))
                   Text(
-                    text = String.format(Locale.US, "%.0f days", avgDays),
+                    text = String.format(Locale.US, "%.0f d", avgDays),
                     style = AquaTextStyles.monoLarge,
                     color = PearlEmerald
                   )
                 }
                 if (avgMonthlyCost != null) {
                   Column(horizontalAlignment = Alignment.End) {
-                    Text("AVG COST / MONTH", style = AquaTextStyles.monoMicro, color = InkTertiary)
+                    Text("AVG / MONTH", style = AquaTextStyles.monoMicro, color = InkTertiary)
                     Spacer(modifier = Modifier.height(Spacing.xxs))
                     Text(
                       text = String.format(Locale.US, "%.1f / mo", avgMonthlyCost),
@@ -251,16 +233,8 @@ private fun ColumnScope.EmptyHistoryCard(
         ) {
           AquaIcon(type = AquaIconType.TAB_LEDGER, tint = PearlEmerald, size = IconSize.md)
         }
-        Text(
-          text = title,
-          style = AquaTextStyles.cardTitle,
-          color = InkPrimary
-        )
-        Text(
-          text = subtitle,
-          style = AquaTextStyles.bodySm,
-          color = InkSecondary
-        )
+        Text(text = title, style = AquaTextStyles.cardTitle, color = InkPrimary)
+        Text(text = subtitle, style = AquaTextStyles.caption, color = InkSecondary)
       }
     }
   }
@@ -271,7 +245,7 @@ private fun RefillArchiveCard(
   entry: RefillArchiveEntry,
   onDelete: (() -> Unit)?
 ) {
-  val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+  val dateFmt = remember { SimpleDateFormat("dd MMM yy", Locale.getDefault()) }
   val rangeStr = "${dateFmt.format(Date(entry.startedAtMillis))} → ${dateFmt.format(Date(entry.endedAtMillis))}"
 
   RimlessGlassSurface(
@@ -327,21 +301,21 @@ private fun RefillArchiveCard(
         Column {
           Text("LASTED", style = AquaTextStyles.monoMicro, color = InkTertiary)
           Text(
-            text = String.format(Locale.US, "%.0f days", entry.durationDays),
+            text = String.format(Locale.US, "%.0f d", entry.durationDays),
             style = AquaTextStyles.monoBody,
             color = PearlEmerald
           )
         }
         Column {
-          Text("CO2 USED", style = AquaTextStyles.monoMicro, color = InkTertiary)
+          Text("USED", style = AquaTextStyles.monoMicro, color = InkTertiary)
           Text(
-            text = String.format(Locale.US, "%,dg", entry.consumedGrams.roundToInt()),
+            text = String.format(Locale.US, "%,d g", entry.consumedGrams.roundToInt()),
             style = AquaTextStyles.monoBody,
             color = InkPrimary
           )
         }
         Column(horizontalAlignment = Alignment.End) {
-          Text("AVG BURN", style = AquaTextStyles.monoMicro, color = InkTertiary)
+          Text("BURN", style = AquaTextStyles.monoMicro, color = InkTertiary)
           Text(
             text = String.format(Locale.US, "%.1f g/d", entry.avgDailyBurnGrams),
             style = AquaTextStyles.monoBody,
@@ -351,29 +325,13 @@ private fun RefillArchiveCard(
       }
     }
 
-    Spacer(modifier = Modifier.height(Spacing.xs))
-
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically
-    ) {
+    entry.costPerMonth?.let { perMo ->
+      Spacer(modifier = Modifier.height(Spacing.xs))
       Text(
-        text = if (entry.wasCalibrated && entry.calibratedGramsPerBubble != null) {
-          String.format(Locale.US, "Scale locked: %.5fg/bubble", entry.calibratedGramsPerBubble)
-        } else {
-          "Theoretical baseline"
-        },
-        style = AquaTextStyles.caption,
-        color = InkSecondary
+        text = String.format(Locale.US, "%.1f / mo", perMo),
+        style = AquaTextStyles.monoCaption,
+        color = StarphireCyan
       )
-      entry.costPerMonth?.let { perMo ->
-        Text(
-          text = String.format(Locale.US, "%.1f/mo", perMo),
-          style = AquaTextStyles.monoCaption,
-          color = StarphireCyan
-        )
-      }
     }
   }
 }
@@ -386,7 +344,7 @@ private fun LedgerTimelineRow(
   isLast: Boolean,
   onDeleteClick: () -> Unit
 ) {
-  val dateFormatter = SimpleDateFormat("dd MMM yyyy • HH:mm", Locale.getDefault())
+  val dateFormatter = SimpleDateFormat("dd MMM · HH:mm", Locale.getDefault())
   val dateStr = dateFormatter.format(Date(event.timestampMillis))
 
   val (accentColor, iconType) = when (event.eventType) {
@@ -398,22 +356,22 @@ private fun LedgerTimelineRow(
   }
 
   val detailValue = when (event.eventType) {
-    LedgerEventType.SETUP -> "Initial fill @ ${Co2DisplayFormat.formatBps(event.bps)} BPS"
-    LedgerEventType.BPS_CHANGE -> "Flow set to ${Co2DisplayFormat.formatBps(event.bps)} BPS"
+    LedgerEventType.SETUP -> "${Co2DisplayFormat.formatBps(event.bps)} BPS"
+    LedgerEventType.BPS_CHANGE -> "${Co2DisplayFormat.formatBps(event.bps)} BPS"
     LedgerEventType.SCHEDULE_CHANGE ->
-      "Window ${formatMinuteOfDay(event.solenoidStartMinutes)} – ${formatMinuteOfDay(event.solenoidEndMinutes)}"
+      "${formatMinuteOfDay(event.solenoidStartMinutes)} – ${formatMinuteOfDay(event.solenoidEndMinutes)}"
     LedgerEventType.DOWNTIME_OVERRIDE -> {
       val formatted = String.format(Locale.US, "%+.2f", event.downtimeHoursDelta).trimEnd('0').trimEnd('.')
-      "Override $formatted hrs"
+      "$formatted hrs"
     }
     LedgerEventType.SCALE_CALIBRATION -> {
       val grams = event.scaleWeightGrams?.roundToInt() ?: 0
-      val statusTag = when {
-        segment == null -> "Scale check-in"
-        segment.didRecalibrateInSegment -> "Rate calibrated"
-        else -> "Weight updated"
+      val tag = when {
+        segment == null -> "Weighed"
+        segment.didRecalibrateInSegment -> "Calibrated"
+        else -> "Snapped"
       }
-      String.format(Locale.US, "%s • %,dg", statusTag, grams)
+      String.format(Locale.US, "%s · %,d g", tag, grams)
     }
   }
 
@@ -448,11 +406,7 @@ private fun LedgerTimelineRow(
           ),
         contentAlignment = Alignment.Center
       ) {
-        AquaIcon(
-          type = iconType,
-          tint = accentColor,
-          size = IconSize.xs
-        )
+        AquaIcon(type = iconType, tint = accentColor, size = IconSize.xs)
       }
 
       Box(
@@ -466,7 +420,7 @@ private fun LedgerTimelineRow(
     Box(
       modifier = Modifier
         .weight(1f)
-        .padding(bottom = Spacing.md)
+        .padding(bottom = Spacing.sm)
     ) {
       RimlessGlassSurface(
         modifier = Modifier.fillMaxWidth(),
@@ -486,7 +440,6 @@ private fun LedgerTimelineRow(
               fontWeight = FontWeight.SemiBold,
               color = InkPrimary
             )
-            Spacer(modifier = Modifier.height(Spacing.xxs))
             Text(
               text = dateStr,
               style = AquaTextStyles.monoCaption,
@@ -503,55 +456,35 @@ private fun LedgerTimelineRow(
                 .clickable(onClick = onDeleteClick),
               contentAlignment = Alignment.Center
             ) {
-              AquaIcon(
-                type = AquaIconType.TRASH,
-                tint = DropCheckerCoral,
-                size = IconSize.xs
-              )
+              AquaIcon(type = AquaIconType.TRASH, tint = DropCheckerCoral, size = IconSize.xs)
             }
           }
         }
 
         Spacer(modifier = Modifier.height(Spacing.sm))
 
-        GlassInsetWell(
+        Row(
           modifier = Modifier.fillMaxWidth(),
-          cornerRadius = Radius.sm,
-          borderColor = accentColor.copy(alpha = AlphaTokens.rimSoft),
-          contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm)
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
         ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Text(
-              text = detailValue,
-              style = AquaTextStyles.monoBody,
-              color = accentColor
-            )
-            event.dropCheckerStatus?.let { dc ->
-              val dcColor = when (dc) {
-                DropCheckerStatus.LOW_BLUE -> DropCheckerAqua
-                DropCheckerStatus.OPTIMAL_GREEN -> DropCheckerOptimal
-                DropCheckerStatus.HIGH_YELLOW -> DropCheckerAmber
-              }
-              AquaStatusPill(
-                label = "DC: ${dc.shortLabel}",
-                accentColor = dcColor,
-                showPulseDot = true
-              )
-            }
-          }
-        }
-
-        if (event.note.isNotBlank()) {
-          Spacer(modifier = Modifier.height(Spacing.sm))
           Text(
-            text = event.note,
-            style = AquaTextStyles.caption,
-            color = InkSecondary
+            text = detailValue,
+            style = AquaTextStyles.monoBody,
+            color = accentColor
           )
+          event.dropCheckerStatus?.let { dc ->
+            val dcColor = when (dc) {
+              DropCheckerStatus.LOW_BLUE -> DropCheckerAqua
+              DropCheckerStatus.OPTIMAL_GREEN -> DropCheckerOptimal
+              DropCheckerStatus.HIGH_YELLOW -> DropCheckerAmber
+            }
+            AquaStatusPill(
+              label = dc.shortLabel,
+              accentColor = dcColor,
+              showPulseDot = true
+            )
+          }
         }
       }
     }

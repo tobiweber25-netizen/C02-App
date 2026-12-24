@@ -1,9 +1,12 @@
 package com.aquarium.co2tracker.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -22,6 +25,7 @@ fun QuickActionsRow(
   onScaleClick: () -> Unit,
   onRefillResetClick: () -> Unit,
   modifier: Modifier = Modifier,
+  onEditSettingsClick: (() -> Unit)? = null,
   isPaused: Boolean = false,
   pausedMissedHours: Double = 0.0,
   canTogglePause: Boolean = true,
@@ -29,14 +33,9 @@ fun QuickActionsRow(
 ) {
   Column(
     modifier = modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(Spacing.md)
+    verticalArrangement = Arrangement.spacedBy(Spacing.sm)
   ) {
-    AquaSectionHeader(
-      title = "Regulator Controls",
-      trailingLabel = "IMMUTABLE LEDGER"
-    )
-
-    // One-Tap Live Pause / Resume Bar for Maintenance & Outages
+    // One-Tap Live Pause / Resume Bar (only while active)
     if (onToggleLivePause != null && canTogglePause) {
       val pauseAccent = if (isPaused) PearlEmerald else DropCheckerAmber
       RimlessGlassSurface(
@@ -45,7 +44,7 @@ fun QuickActionsRow(
         elevated = isPaused,
         accentRim = pauseAccent,
         onClick = onToggleLivePause,
-        contentPadding = PaddingValues(horizontal = Spacing.normal, vertical = Spacing.md)
+        contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm)
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -54,44 +53,24 @@ fun QuickActionsRow(
         ) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
             modifier = Modifier.weight(1f)
           ) {
-            Box(
-              modifier = Modifier
-                .size(IconSize.badge)
-                .clip(RoundedCornerShape(Radius.sm))
-                .background(pauseAccent.copy(alpha = AlphaTokens.subtleTint))
-                .border(
-                  StrokeTokens.hairline,
-                  pauseAccent.copy(alpha = AlphaTokens.rimSoft),
-                  RoundedCornerShape(Radius.sm)
-                ),
-              contentAlignment = Alignment.Center
-            ) {
-              AquaIcon(
-                type = AquaIconType.DOWNTIME_PAUSE,
-                tint = pauseAccent,
-                size = IconSize.md
-              )
-            }
-            Column {
-              Text(
-                text = if (isPaused) "CO2 Paused — Tap to Resume" else "Pause CO2 Now",
-                style = AquaTextStyles.bodySm,
-                fontWeight = FontWeight.SemiBold,
-                color = InkPrimary
-              )
-              Text(
-                text = if (isPaused) {
-                  String.format(Locale.US, "%.2f active hrs missed so far • auto-logs on resume", pausedMissedHours)
-                } else {
-                  "1-tap timer for power cuts or water changes"
-                },
-                style = AquaTextStyles.caption,
-                color = if (isPaused) PearlEmerald else InkSecondary
-              )
-            }
+            AquaIcon(
+              type = AquaIconType.DOWNTIME_PAUSE,
+              tint = pauseAccent,
+              size = IconSize.sm
+            )
+            Text(
+              text = if (isPaused) {
+                String.format(Locale.US, "Paused · %.1f h missed", pausedMissedHours)
+              } else {
+                "Pause CO2"
+              },
+              style = AquaTextStyles.bodySm,
+              fontWeight = FontWeight.SemiBold,
+              color = InkPrimary
+            )
           }
 
           AquaStatusPill(
@@ -103,7 +82,7 @@ fun QuickActionsRow(
       }
     }
 
-    // 2x2 Precision Aquascaping Control Deck
+    // 2x2 Minimal Utilitarian Control Grid
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
@@ -111,7 +90,6 @@ fun QuickActionsRow(
       ControlDeckButton(
         iconType = AquaIconType.BUBBLE_VALVE,
         title = "Bubble Rate",
-        subtitle = "Tune BPS flow",
         accentColor = PearlEmerald,
         onClick = onBpsClick,
         modifier = Modifier.weight(1f)
@@ -119,8 +97,7 @@ fun QuickActionsRow(
 
       ControlDeckButton(
         iconType = AquaIconType.PHOTOPERIOD_ARC,
-        title = "Solenoid Hours",
-        subtitle = "Adjust daily timer",
+        title = "Daily Timer",
         accentColor = StarphireCyan,
         onClick = onScheduleClick,
         modifier = Modifier.weight(1f)
@@ -132,80 +109,69 @@ fun QuickActionsRow(
       horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
     ) {
       ControlDeckButton(
-        iconType = AquaIconType.DOWNTIME_PAUSE,
-        title = "Log Downtime",
-        subtitle = "Outage or trim",
-        accentColor = DropCheckerAmber,
-        onClick = onDowntimeClick,
-        modifier = Modifier.weight(1f)
-      )
-
-      ControlDeckButton(
         iconType = AquaIconType.SCALE_BALANCE,
-        title = "Scale Check-In",
-        subtitle = "Weight calibration",
+        title = "Scale Check",
         accentColor = DropCheckerOptimal,
         onClick = onScaleClick,
         modifier = Modifier.weight(1f)
       )
+
+      ControlDeckButton(
+        iconType = AquaIconType.DOWNTIME_PAUSE,
+        title = "Downtime",
+        accentColor = DropCheckerAmber,
+        onClick = onDowntimeClick,
+        modifier = Modifier.weight(1f)
+      )
     }
 
-    // Refined Full-Width Cylinder Refill & Reset Bar
-    RimlessGlassSurface(
+    // Minimal Bottom Utility Row: Edit Settings + New Refill
+    Row(
       modifier = Modifier.fillMaxWidth(),
-      cornerRadius = Radius.md,
-      elevated = true,
-      accentRim = PearlEmerald,
-      onClick = onRefillResetClick,
-      contentPadding = PaddingValues(horizontal = Spacing.normal, vertical = Spacing.md)
+      horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(Spacing.md)
+      if (onEditSettingsClick != null) {
+        OutlinedButton(
+          onClick = onEditSettingsClick,
+          modifier = Modifier.weight(1f),
+          shape = RoundedCornerShape(Radius.md),
+          contentPadding = PaddingValues(vertical = Spacing.md),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = StarphireCyan),
+          border = BorderStroke(StrokeTokens.hairline, StarphireCyan.copy(alpha = AlphaTokens.rimSoft))
         ) {
-          Box(
-            modifier = Modifier
-              .size(IconSize.badge)
-              .clip(RoundedCornerShape(Radius.sm))
-              .background(PearlEmerald.copy(alpha = AlphaTokens.subtleTint))
-              .border(
-                StrokeTokens.hairline,
-                PearlEmerald.copy(alpha = AlphaTokens.rimSoft),
-                RoundedCornerShape(Radius.sm)
-              ),
-            contentAlignment = Alignment.Center
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
           ) {
-            AquaIcon(
-              type = AquaIconType.CYLINDER_REFILL,
-              tint = PearlEmerald,
-              size = IconSize.md
-            )
-          }
-
-          Column {
+            AquaIcon(type = AquaIconType.EDIT, tint = StarphireCyan, size = IconSize.xs)
             Text(
-              text = "New Refill / Reset Cylinder",
+              text = "Edit",
               style = AquaTextStyles.bodySm,
-              color = InkPrimary
-            )
-            Text(
-              text = "Start a fresh bottle cycle and archive ledger",
-              style = AquaTextStyles.caption,
-              color = InkSecondary
+              fontWeight = FontWeight.SemiBold
             )
           }
         }
+      }
 
-        AquaIcon(
-          type = AquaIconType.CHEVRON_RIGHT,
-          tint = PearlEmerald,
-          size = IconSize.sm
-        )
+      OutlinedButton(
+        onClick = onRefillResetClick,
+        modifier = Modifier.weight(1f),
+        shape = RoundedCornerShape(Radius.md),
+        contentPadding = PaddingValues(vertical = Spacing.md),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = PearlEmerald),
+        border = BorderStroke(StrokeTokens.hairline, PearlEmerald.copy(alpha = AlphaTokens.rimMedium))
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+        ) {
+          AquaIcon(type = AquaIconType.CYLINDER_REFILL, tint = PearlEmerald, size = IconSize.xs)
+          Text(
+            text = "New Refill",
+            style = AquaTextStyles.bodySm,
+            fontWeight = FontWeight.SemiBold
+          )
+        }
       }
     }
   }
@@ -215,7 +181,6 @@ fun QuickActionsRow(
 private fun ControlDeckButton(
   iconType: AquaIconType,
   title: String,
-  subtitle: String,
   accentColor: Color,
   onClick: () -> Unit,
   modifier: Modifier = Modifier
@@ -224,39 +189,37 @@ private fun ControlDeckButton(
     modifier = modifier,
     cornerRadius = Radius.md,
     onClick = onClick,
-    contentPadding = PaddingValues(Spacing.md)
+    contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.md)
   ) {
-    Box(
-      modifier = Modifier
-        .size(IconSize.badge)
-        .clip(RoundedCornerShape(Radius.sm))
-        .background(accentColor.copy(alpha = AlphaTokens.subtleTint))
-        .border(
-          StrokeTokens.hairline,
-          accentColor.copy(alpha = AlphaTokens.rimSoft),
-          RoundedCornerShape(Radius.sm)
-        ),
-      contentAlignment = Alignment.Center
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
     ) {
-      AquaIcon(
-        type = iconType,
-        tint = accentColor,
-        size = IconSize.md
+      Box(
+        modifier = Modifier
+          .size(IconSize.xl)
+          .clip(RoundedCornerShape(Radius.sm))
+          .background(accentColor.copy(alpha = AlphaTokens.subtleTint))
+          .border(
+            StrokeTokens.hairline,
+            accentColor.copy(alpha = AlphaTokens.rimSoft),
+            RoundedCornerShape(Radius.sm)
+          ),
+        contentAlignment = Alignment.Center
+      ) {
+        AquaIcon(
+          type = iconType,
+          tint = accentColor,
+          size = IconSize.sm
+        )
+      }
+
+      Text(
+        text = title,
+        style = AquaTextStyles.bodySm,
+        fontWeight = FontWeight.SemiBold,
+        color = InkPrimary
       )
     }
-
-    Spacer(modifier = Modifier.height(Spacing.md))
-
-    Text(
-      text = title,
-      style = AquaTextStyles.bodySm,
-      color = InkPrimary
-    )
-    Spacer(modifier = Modifier.height(Spacing.xxs))
-    Text(
-      text = subtitle,
-      style = AquaTextStyles.caption,
-      color = InkSecondary
-    )
   }
 }

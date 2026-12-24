@@ -20,6 +20,7 @@ object Spacing {
   val screenPadding: Dp = 20.dp
   val cardPadding: Dp = 18.dp
   val sheetPadding: Dp = 22.dp
+  val screenBottomClearance: Dp = 28.dp
   val dockClearance: Dp = 104.dp
 }
 

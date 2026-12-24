@@ -12,9 +12,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import com.aquarium.co2tracker.domain.BottleStatus
 import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.CylinderProjection
+import com.aquarium.co2tracker.domain.FluidType
 import com.aquarium.co2tracker.ui.theme.*
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -37,19 +37,40 @@ fun ActiveSettingsSummaryCard(
 
   Column(
     modifier = modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(Spacing.md)
+    verticalArrangement = Arrangement.spacedBy(Spacing.sm)
   ) {
-    AquaSectionHeader(
-      title = "Photoperiod & Burn Telemetry",
-      trailingLabel = String.format(Locale.US, "%.1f HRS/DAY", projection.activeSolenoidHoursPerDay),
-      trailingColor = StarphireCyan
-    )
+    // 1. Key Rate Pair: Bubble Rate & Daily Burn
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+    ) {
+      TelemetryTile(
+        label = "BUBBLE RATE",
+        value = Co2DisplayFormat.formatBps(projection.currentBps),
+        unit = "BPS",
+        accentColor = PearlEmerald,
+        iconType = AquaIconType.BUBBLE_VALVE,
+        onClick = onBpsClick,
+        modifier = Modifier.weight(1f)
+      )
 
-    // 1. 24-Hour Solenoid Photoperiod Strip Card (Tappable to adjust schedule)
+      TelemetryTile(
+        label = "DAILY BURN",
+        value = String.format(Locale.US, "%.1f", projection.dailyBurnRateGrams),
+        unit = "g/day",
+        accentColor = StarphireCyan,
+        iconType = AquaIconType.BRAND_DROPLET,
+        onClick = null,
+        modifier = Modifier.weight(1f)
+      )
+    }
+
+    // 2. Compact 24-Hour Solenoid Timer Card (Tappable)
     RimlessGlassSurface(
       modifier = Modifier.fillMaxWidth(),
       onClick = onScheduleClick,
-      accentRim = if (isInjectingNow) PearlEmerald else null
+      accentRim = if (isInjectingNow) PearlEmerald else null,
+      contentPadding = PaddingValues(Spacing.md)
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -65,37 +86,21 @@ fun ActiveSettingsSummaryCard(
             tint = StarphireCyan,
             size = IconSize.sm
           )
-          Column {
-            Text(
-              text = "Daily CO2 Injection Window",
-              style = AquaTextStyles.caption,
-              color = InkSecondary
-            )
-            Text(
-              text = scheduleStr,
-              style = AquaTextStyles.monoLarge,
-              color = InkPrimary
-            )
-          }
+          Text(
+            text = scheduleStr,
+            style = AquaTextStyles.monoLarge,
+            color = InkPrimary
+          )
         }
 
-        val (pillLabel, pillColor, showPulse) = when {
-          projection.config.bottleStatus == BottleStatus.READY -> Triple("READY", StarphireCyan, false)
-          projection.config.bottleStatus == BottleStatus.SPARE_FULL -> Triple("SPARE", StarphireCyan, false)
-          projection.config.bottleStatus == BottleStatus.NEEDS_REFILL || projection.isEmpty -> Triple("EMPTY", DropCheckerCoral, false)
-          projection.isPaused -> Triple("PAUSED", DropCheckerAmber, false)
-          !projection.hasActiveBurn -> Triple("0 BPS", DropCheckerAqua, false)
-          isInjectingNow -> Triple("INJECTING", PearlEmerald, true)
-          else -> Triple("OFF-CYCLE", InkTertiary, false)
-        }
-        AquaStatusPill(
-          label = pillLabel,
-          accentColor = pillColor,
-          showPulseDot = showPulse
+        Text(
+          text = String.format(Locale.US, "%.1f h/day", projection.activeSolenoidHoursPerDay),
+          style = AquaTextStyles.monoCaption,
+          color = if (isInjectingNow) PearlEmerald else InkSecondary
         )
       }
 
-      Spacer(modifier = Modifier.height(Spacing.md))
+      Spacer(modifier = Modifier.height(Spacing.sm))
 
       PhotoperiodTimelineBar(
         startMinutes = projection.currentStartMinutes,
@@ -104,45 +109,21 @@ fun ActiveSettingsSummaryCard(
       )
     }
 
-    // 2. Asymmetric Bento Telemetry Grid (3 key live physics metrics)
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-    ) {
-      TelemetryTile(
-        label = "BUBBLE RATE",
-        value = Co2DisplayFormat.formatBps(projection.currentBps),
-        unit = "BPS",
-        detail = String.format(Locale.US, "%.5fg / bubble", projection.activeGramsPerBubble),
-        accentColor = PearlEmerald,
-        iconType = AquaIconType.BUBBLE_VALVE,
-        onClick = onBpsClick,
-        modifier = Modifier.weight(1f)
-      )
-
-      TelemetryTile(
-        label = "DAILY BURN",
-        value = String.format(Locale.US, "%.2f", projection.dailyBurnRateGrams),
-        unit = "g/day",
-        detail = String.format(Locale.US, "%.2f g/hr active", projection.hourlyBurnRateGrams),
-        accentColor = StarphireCyan,
-        iconType = AquaIconType.BRAND_DROPLET,
-        onClick = null,
-        modifier = Modifier.weight(1f)
-      )
-    }
-
-    // 3. Calibration Model + Hardware Baseline Bar
+    // 3. Compact Single-Row Calibration & Hardware Baseline Strip (Tappable for Scale Check-In)
     val calibColor = when {
       projection.possibleLeakDetected -> DropCheckerCoral
       projection.isScaleCalibrated -> DropCheckerOptimal
       else -> DropCheckerAqua
     }
+    val fluidShortName = if (projection.config.fluidType == FluidType.WATER) "Water" else "Oil"
+    val hardwareSpec = "${Co2DisplayFormat.formatEditableDecimal(projection.config.workingPressureValue)} ${projection.config.workingPressureUnit.symbol} · $fluidShortName · ${projection.config.elevationMeters.roundToInt()} m"
+
     RimlessGlassSurface(
       modifier = Modifier.fillMaxWidth(),
+      cornerRadius = Radius.md,
       onClick = onScaleClick,
       accentRim = calibColor,
-      contentPadding = PaddingValues(Spacing.md)
+      contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm)
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -151,32 +132,28 @@ fun ActiveSettingsSummaryCard(
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+          horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
           modifier = Modifier.weight(1f)
         ) {
           AquaIcon(
             type = AquaIconType.SCALE_BALANCE,
             tint = calibColor,
-            size = IconSize.md
+            size = IconSize.sm
           )
           Column {
             Text(
               text = when {
-                projection.possibleLeakDetected -> "High Loss Rate (Possible Leak)"
-                projection.isScaleCalibrated -> "Scale-Calibrated Burn Rate"
-                else -> "Ideal Gas Law Estimate"
+                projection.possibleLeakDetected -> "Possible Leak"
+                projection.isScaleCalibrated -> "Calibrated"
+                else -> "Estimated Rate"
               },
               style = AquaTextStyles.bodySm,
-              color = InkPrimary
+              color = if (projection.possibleLeakDetected) DropCheckerCoral else InkPrimary
             )
             Text(
-              text = when {
-                projection.possibleLeakDetected -> "Measured CO2 drop exceeds normal bubble rate • check fittings"
-                projection.isScaleCalibrated -> "Locked to real cylinder weight • tap to re-weigh"
-                else -> "Uncalibrated baseline • weigh once to lock exact rate"
-              },
-              style = AquaTextStyles.caption,
-              color = if (projection.possibleLeakDetected) DropCheckerCoral else InkSecondary
+              text = hardwareSpec,
+              style = AquaTextStyles.monoCaption,
+              color = InkTertiary
             )
           }
         }
@@ -185,39 +162,7 @@ fun ActiveSettingsSummaryCard(
           AquaIcon(
             type = AquaIconType.CHEVRON_RIGHT,
             tint = InkTertiary,
-            size = IconSize.sm
-          )
-        }
-      }
-
-      Spacer(modifier = Modifier.height(Spacing.md))
-
-      // Atmospheric & Regulator Hardware Baseline Strip
-      val fluidShortName = if (projection.config.fluidType == com.aquarium.co2tracker.domain.FluidType.WATER) {
-        "Water"
-      } else {
-        "Mineral Oil"
-      }
-      GlassInsetWell(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = Radius.sm,
-        contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm)
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Text(
-            text = "${Co2DisplayFormat.formatEditableDecimal(projection.config.workingPressureValue)} ${projection.config.workingPressureUnit.symbol} · $fluidShortName",
-            style = AquaTextStyles.monoCaption,
-            color = InkSecondary,
-            modifier = Modifier.weight(1f)
-          )
-          Text(
-            text = "${projection.config.elevationMeters.roundToInt()}m (${projection.config.atmosphericPressureKpa} kPa)",
-            style = AquaTextStyles.monoCaption,
-            color = InkTertiary
+            size = IconSize.xs
           )
         }
       }
@@ -246,7 +191,6 @@ fun PhotoperiodTimelineBar(
       val trackHeight = StrokeTokens.timelineTrack.toPx()
       val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
 
-      // Recessed 24-hour glass channel
       drawRoundRect(
         color = GlassWell,
         topLeft = Offset(0f, trackTop),
@@ -254,7 +198,6 @@ fun PhotoperiodTimelineBar(
         cornerRadius = corner
       )
 
-      // Subtle 6-hour tick divisions along bottom
       listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
         val x = (size.width * frac).coerceIn(StrokeTokens.hairline.toPx(), size.width - StrokeTokens.hairline.toPx())
         drawLine(
@@ -266,7 +209,6 @@ fun PhotoperiodTimelineBar(
         )
       }
 
-      // Active CO2 Injection Ribbon (handles standard day & overnight wrap-around)
       val activeBrush = Brush.horizontalGradient(
         listOf(StarphireCyan, PearlEmerald, PearlMintGlow)
       )
@@ -306,7 +248,6 @@ fun PhotoperiodTimelineBar(
         }
       }
 
-      // Live "Now" Beacon Pin
       val nowX = (size.width * nowFrac).coerceIn(trackHeight, size.width - trackHeight)
       val beaconCenter = Offset(nowX, trackTop + trackHeight / 2f)
       drawCircle(
@@ -343,7 +284,6 @@ private fun TelemetryTile(
   label: String,
   value: String,
   unit: String,
-  detail: String,
   accentColor: Color,
   iconType: AquaIconType,
   onClick: (() -> Unit)?,
@@ -385,13 +325,5 @@ private fun TelemetryTile(
         modifier = Modifier.padding(bottom = Spacing.xs)
       )
     }
-
-    Spacer(modifier = Modifier.height(Spacing.xs))
-
-    Text(
-      text = detail,
-      style = AquaTextStyles.monoCaption,
-      color = InkSecondary
-    )
   }
 }

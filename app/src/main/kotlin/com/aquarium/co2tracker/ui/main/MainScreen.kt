@@ -3,10 +3,10 @@ package com.aquarium.co2tracker.ui.main
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -17,7 +17,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -28,7 +27,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -47,6 +45,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aquarium.co2tracker.domain.BottleStatus
+import com.aquarium.co2tracker.domain.Co2DisplayFormat
+import com.aquarium.co2tracker.domain.CylinderProjection
 import com.aquarium.co2tracker.ui.components.*
 import com.aquarium.co2tracker.ui.dialogs.*
 import com.aquarium.co2tracker.ui.theme.*
@@ -73,10 +73,15 @@ fun MainScreen(
   var downloadedApkFile by remember { mutableStateOf<java.io.File?>(null) }
   var isEditSettingsMode by remember { mutableStateOf(false) }
   var isAddBottleMode by remember { mutableStateOf(false) }
+  var editingCylinderId by remember { mutableStateOf<Long?>(null) }
   var resumeTick by remember { mutableIntStateOf(0) }
   var liveMinuteOfDay by remember { mutableIntStateOf(currentLocalMinuteOfDay()) }
 
-  // Refresh live CO2 consumption, local clock, and OS permission status on resume
+  // Android system back returns from History/Settings to the single-screen cylinder view
+  BackHandler(enabled = uiState.activeTab != DashboardTab.DASHBOARD) {
+    viewModel.setActiveTab(DashboardTab.DASHBOARD)
+  }
+
   val lifecycleOwner = LocalLifecycleOwner.current
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
@@ -90,7 +95,6 @@ fun MainScreen(
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
-  // Keep live projection & photoperiod beacon fresh every 60s while foregrounded
   LaunchedEffect(Unit) {
     while (true) {
       delay(60_000L)
@@ -148,13 +152,25 @@ fun MainScreen(
     onShowSetupSheet = {
       isEditSettingsMode = false
       isAddBottleMode = false
+      editingCylinderId = null
       viewModel.showSetupDialog(true)
     },
     onShowEditSettingsSheet = {
       isEditSettingsMode = true
       isAddBottleMode = false
+      editingCylinderId = uiState.projection?.config?.id
       viewModel.showSetupDialog(true)
     },
+    onShowAddBottleSheet = {
+      isEditSettingsMode = false
+      isAddBottleMode = true
+      editingCylinderId = null
+      viewModel.showSetupDialog(true)
+    },
+    onSelectCylinder = viewModel::selectCylinder,
+    onDeleteCylinder = viewModel::deleteCylinder,
+    onSwapInSpare = { spareId -> viewModel.swapToSpareBottle(spareId, carryCalibration = true) },
+    onMarkSpareRefilled = viewModel::markSpareRefilled,
     onToggleLivePause = viewModel::toggleLivePause,
     onOpenBottleFleet = { viewModel.showBottleFleetSheet(true) },
     onActivateReady = { viewModel.showActivateDialog(it) },
@@ -214,11 +230,19 @@ fun MainScreen(
         viewModel.showBottleFleetSheet(false)
         isEditSettingsMode = false
         isAddBottleMode = true
+        editingCylinderId = null
         viewModel.showSetupDialog(true)
       },
       onActivateReady = { id ->
         viewModel.showBottleFleetSheet(false)
         viewModel.showActivateDialog(id)
+      },
+      onEditCylinder = { id ->
+        viewModel.showBottleFleetSheet(false)
+        isEditSettingsMode = true
+        isAddBottleMode = false
+        editingCylinderId = id
+        viewModel.showSetupDialog(true)
       }
     )
   }
@@ -241,19 +265,22 @@ fun MainScreen(
   }
 
   if (uiState.showSetupDialog) {
-    val editMode = isEditSettingsMode && uiState.projection != null && !isAddBottleMode
+    val editTargetProjection = editingCylinderId?.let { id ->
+      uiState.allCylinders.firstOrNull { it.config.id == id }
+    } ?: uiState.projection
+    val editMode = isEditSettingsMode && editTargetProjection != null && !isAddBottleMode
     val addMode = isAddBottleMode
     val prevCalibrated = uiState.projection
       ?.takeIf { it.isScaleCalibrated && !it.possibleLeakDetected }
       ?.activeGramsPerBubble
-    val dialogConfig = if (!editMode && !addMode && projection != null) {
-      projection.config.copy(
+    val dialogConfig = when {
+      editMode -> editTargetProjection.config
+      !addMode && projection != null -> projection.config.copy(
         startingBps = projection.currentBps,
         solenoidStartMinutes = projection.currentStartMinutes,
         solenoidEndMinutes = projection.currentEndMinutes
       )
-    } else {
-      projection?.config
+      else -> projection?.config
     }
     InitialCylinderSetupDialog(
       currentConfig = dialogConfig,
@@ -262,10 +289,12 @@ fun MainScreen(
       previousCalibratedCoeff = prevCalibrated,
       onDismiss = {
         isAddBottleMode = false
+        editingCylinderId = null
         viewModel.showSetupDialog(false)
       },
       onConfirm = { newConfig ->
         isAddBottleMode = false
+        editingCylinderId = null
         when {
           addMode -> viewModel.addNewCylinder(newConfig, selectImmediately = newConfig.bottleStatus != BottleStatus.SPARE_FULL)
           editMode -> viewModel.updateCylinderSettings(newConfig)
@@ -332,12 +361,53 @@ internal fun MainScreenContent(
   onTriggerTestNotification: () -> Unit,
   modifier: Modifier = Modifier,
   onShowEditSettingsSheet: () -> Unit = onShowSetupSheet,
+  onShowAddBottleSheet: () -> Unit = onShowSetupSheet,
+  onSelectCylinder: (Long) -> Unit = {},
+  onDeleteCylinder: ((Long) -> Unit)? = null,
+  onSwapInSpare: ((Long) -> Unit)? = null,
+  onMarkSpareRefilled: ((Long) -> Unit)? = null,
   onToggleLivePause: (() -> Unit)? = null,
   onOpenBottleFleet: (() -> Unit)? = null,
   onActivateReady: ((Long) -> Unit)? = null,
   onDeleteArchiveEntry: ((Long) -> Unit)? = null,
   nowMinuteOfDay: Int = currentLocalMinuteOfDay()
 ) {
+  var showDeleteConfirm by remember { mutableStateOf(false) }
+
+  val currentProjection = uiState.projection
+  if (showDeleteConfirm && currentProjection != null && onDeleteCylinder != null) {
+    AlertDialog(
+      onDismissRequest = { showDeleteConfirm = false },
+      shape = RoundedCornerShape(Radius.xl),
+      title = { Text("Delete Cylinder?", style = AquaTextStyles.cardTitle, color = InkPrimary) },
+      text = {
+        Text(
+          text = "Delete '${currentProjection.config.cylinderName}' and its history?",
+          style = AquaTextStyles.bodySm,
+          color = InkSecondary
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onDeleteCylinder(currentProjection.config.id)
+            showDeleteConfirm = false
+          },
+          shape = RoundedCornerShape(Radius.md),
+          colors = ButtonDefaults.buttonColors(containerColor = DropCheckerCoral, contentColor = OnDropCheckerCritical)
+        ) {
+          Text("Delete", fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showDeleteConfirm = false }) {
+          Text("Cancel", color = InkSecondary)
+        }
+      },
+      containerColor = GlassSurfaceElevated
+    )
+  }
+
   val ambientGlow = when {
     uiState.projection?.isBelowDangerThreshold == true -> VesselLiquidCoralDeep
     uiState.projection?.isInRefillWindow == true -> VesselLiquidAmberDeep
@@ -352,14 +422,27 @@ internal fun MainScreenContent(
       modifier = Modifier
         .fillMaxSize()
         .statusBarsPadding()
+        .navigationBarsPadding()
     ) {
-      // Minimal Gallery Top Header
+      // Minimal Utilitarian Top Header (Cylinder Dropdown on Dashboard; Back Header on History/Settings)
       AquaTopHeader(
-        onUpdateClick = onTriggerUpdateCheck,
-        onAlertsClick = { onSelectTab(DashboardTab.SETTINGS) }
+        activeTab = uiState.activeTab,
+        activeProjection = uiState.projection,
+        allCylinders = uiState.allCylinders,
+        onBackClick = { onSelectTab(DashboardTab.DASHBOARD) },
+        onHistoryClick = { onSelectTab(DashboardTab.HISTORY) },
+        onSettingsClick = { onSelectTab(DashboardTab.SETTINGS) },
+        onSelectCylinder = onSelectCylinder,
+        onEditCurrentCylinder = onShowEditSettingsSheet,
+        onAddCylinder = onShowAddBottleSheet,
+        onDeleteCurrentCylinder = if (onDeleteCylinder != null) {
+          { showDeleteConfirm = true }
+        } else {
+          null
+        }
       )
 
-      // Primary Workspace Body
+      // Primary Single-Screen Body
       Box(
         modifier = Modifier
           .fillMaxWidth()
@@ -376,8 +459,8 @@ internal fun MainScreenContent(
         } else {
           Crossfade(
             targetState = uiState.activeTab,
-            animationSpec = tween(durationMillis = 220),
-            label = "tabCrossfade"
+            animationSpec = tween(durationMillis = 200),
+            label = "screenCrossfade"
           ) { tab ->
             when (tab) {
               DashboardTab.DASHBOARD -> {
@@ -391,30 +474,26 @@ internal fun MainScreenContent(
                     modifier = Modifier
                       .fillMaxSize()
                       .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.lg)
+                    verticalArrangement = Arrangement.spacedBy(Spacing.normal)
                   ) {
-                    Spacer(modifier = Modifier.height(Spacing.xs))
+                    Spacer(modifier = Modifier.height(Spacing.xxs))
 
-                    val needsRefillCount = uiState.allCylinders.count { it.config.bottleStatus == BottleStatus.NEEDS_REFILL }
-                    val bottleCount = uiState.allCylinders.size.coerceAtLeast(1)
-
-                    // 1. Living Illuminated CO2 Vessel Hero
+                    // 1. Focal Point: Living CO2 Cylinder Gauge
                     VisualCylinderGauge(
                       projection = projection,
-                      nowMinuteOfDay = nowMinuteOfDay,
-                      bottleCount = bottleCount,
-                      needsRefillCount = needsRefillCount,
-                      onOpenFleetClick = onOpenBottleFleet
+                      nowMinuteOfDay = nowMinuteOfDay
                     )
 
-                    // 2. Refill Horizon & Drop-Checker Status
+                    // 2. Refill Horizon & Contextual Action
                     RefillWindowCard(
                       projection = projection,
                       historicalSealDriftPercent = uiState.historicalSealDriftPercent,
-                      onActivateClick = onActivateReady?.let { cb -> { cb(projection.config.id) } }
+                      onActivateClick = onActivateReady?.let { cb -> { cb(projection.config.id) } },
+                      onSwapInClick = onSwapInSpare?.let { cb -> { cb(projection.config.id) } },
+                      onMarkRefilledClick = onMarkSpareRefilled?.let { cb -> { cb(projection.config.id) } }
                     )
 
-                    // 3. 24-Hour Photoperiod & Burn Telemetry Bento
+                    // 3. Rate, Schedule & Calibration Summary
                     ActiveSettingsSummaryCard(
                       projection = projection,
                       nowMinuteOfDay = nowMinuteOfDay,
@@ -423,20 +502,21 @@ internal fun MainScreenContent(
                       onScaleClick = onShowScaleSheet
                     )
 
-                    // 4. Precision Regulator Control Deck
+                    // 4. Compact Action Controls
                     QuickActionsRow(
                       onBpsClick = onShowBpsSheet,
                       onScheduleClick = onShowScheduleSheet,
                       onDowntimeClick = onShowDowntimeSheet,
                       onScaleClick = onShowScaleSheet,
                       onRefillResetClick = onShowSetupSheet,
+                      onEditSettingsClick = onShowEditSettingsSheet,
                       isPaused = projection.isPaused,
                       pausedMissedHours = projection.pausedMissedSolenoidHours,
                       canTogglePause = projection.config.bottleStatus == BottleStatus.ACTIVE,
                       onToggleLivePause = onToggleLivePause
                     )
 
-                    Spacer(modifier = Modifier.height(Spacing.dockClearance))
+                    Spacer(modifier = Modifier.height(Spacing.screenBottomClearance))
                   }
                 }
               }
@@ -459,6 +539,7 @@ internal fun MainScreenContent(
                   onTriggerTestNotification = onTriggerTestNotification,
                   onConfigureCylinder = onShowSetupSheet,
                   onEditSettings = onShowEditSettingsSheet,
+                  onDeleteCylinder = onDeleteCylinder,
                   allCylinders = uiState.allCylinders,
                   onOpenBottleFleet = onOpenBottleFleet,
                   modifier = Modifier.padding(top = Spacing.xs)
@@ -470,13 +551,13 @@ internal fun MainScreenContent(
       }
     }
 
-    // Floating Snackbar positioned cleanly above the glass dock
+    // Floating Snackbar above system navigation bar
     SnackbarHost(
       hostState = snackbarHostState,
       modifier = Modifier
         .align(Alignment.BottomCenter)
         .navigationBarsPadding()
-        .padding(bottom = VesselTokens.dockHeight + Spacing.xl, start = Spacing.screenPadding, end = Spacing.screenPadding)
+        .padding(bottom = Spacing.lg, start = Spacing.screenPadding, end = Spacing.screenPadding)
     ) { data ->
       Snackbar(
         snackbarData = data,
@@ -486,28 +567,21 @@ internal fun MainScreenContent(
         actionColor = PearlEmerald
       )
     }
-
-    // Floating Starphire Glass Bottom Dock
-    FloatingGlassDock(
-      activeTab = uiState.activeTab,
-      historyCount = uiState.events.size,
-      onSelectTab = onSelectTab,
-      modifier = Modifier
-        .align(Alignment.BottomCenter)
-        .navigationBarsPadding()
-        .padding(
-          start = VesselTokens.dockHorizontalInset,
-          end = VesselTokens.dockHorizontalInset,
-          bottom = VesselTokens.dockBottomInset
-        )
-    )
   }
 }
 
 @Composable
 private fun AquaTopHeader(
-  onUpdateClick: () -> Unit,
-  onAlertsClick: () -> Unit
+  activeTab: DashboardTab,
+  activeProjection: CylinderProjection?,
+  allCylinders: List<CylinderProjection>,
+  onBackClick: () -> Unit,
+  onHistoryClick: () -> Unit,
+  onSettingsClick: () -> Unit,
+  onSelectCylinder: (Long) -> Unit,
+  onEditCurrentCylinder: () -> Unit,
+  onAddCylinder: () -> Unit,
+  onDeleteCurrentCylinder: (() -> Unit)?
 ) {
   Row(
     modifier = Modifier
@@ -516,45 +590,220 @@ private fun AquaTopHeader(
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically
   ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-    ) {
-      AquaIcon(
-        type = AquaIconType.BRAND_DROPLET,
-        tint = PearlEmerald,
-        size = IconSize.emblem
-      )
+    if (activeTab != DashboardTab.DASHBOARD) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md)
       ) {
+        HeaderGlassIconButton(
+          iconType = AquaIconType.ARROW_BACK,
+          tint = InkPrimary,
+          onClick = onBackClick
+        )
         Text(
-          text = "AquaCO2",
-          style = AquaTextStyles.brandPrimary,
+          text = if (activeTab == DashboardTab.HISTORY) "History" else "Settings",
+          style = AquaTextStyles.cardTitle,
           color = InkPrimary
         )
-        Text(
-          text = "Pulse",
-          style = AquaTextStyles.brandSecondary,
-          color = PearlEmerald
+      }
+    } else if (activeProjection != null) {
+      // Minimal Unobtrusive Cylinder Dropdown Selector
+      var menuExpanded by remember { mutableStateOf(false) }
+      val triggerShape = RoundedCornerShape(Radius.pill)
+
+      Box(modifier = Modifier.weight(1f, fill = false)) {
+        Row(
+          modifier = Modifier
+            .clip(triggerShape)
+            .background(GlassSurface.copy(alpha = 0.85f))
+            .border(StrokeTokens.hairline, StarphireRimMid, triggerShape)
+            .clickable { menuExpanded = true }
+            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+        ) {
+          AquaIcon(
+            type = AquaIconType.BRAND_DROPLET,
+            tint = PearlEmerald,
+            size = IconSize.sm
+          )
+          Text(
+            text = activeProjection.config.cylinderName,
+            style = AquaTextStyles.bodySm,
+            fontWeight = FontWeight.SemiBold,
+            color = InkPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+          )
+          AquaIcon(
+            type = AquaIconType.CHEVRON_DOWN,
+            tint = InkSecondary,
+            size = IconSize.xs
+          )
+        }
+
+        DropdownMenu(
+          expanded = menuExpanded,
+          onDismissRequest = { menuExpanded = false },
+          containerColor = GlassSurfaceElevated,
+          shape = RoundedCornerShape(Radius.lg)
+        ) {
+          val cylindersToList = allCylinders.ifEmpty { listOf(activeProjection) }
+          cylindersToList.forEach { item ->
+            val isSelected = item.config.id == activeProjection.config.id
+            val dotColor = when (item.config.bottleStatus) {
+              BottleStatus.ACTIVE -> if (item.isBelowDangerThreshold) DropCheckerCoral else PearlEmerald
+              BottleStatus.READY -> StarphireCyan
+              BottleStatus.SPARE_FULL -> StarphireCyan
+              BottleStatus.NEEDS_REFILL -> DropCheckerAmber
+            }
+            val trailingStat = when (item.config.bottleStatus) {
+              BottleStatus.ACTIVE -> "${Co2DisplayFormat.formatRemainingPercent(item)}%"
+              BottleStatus.READY -> "Ready"
+              BottleStatus.SPARE_FULL -> "Spare"
+              BottleStatus.NEEDS_REFILL -> "Refill"
+            }
+
+            DropdownMenuItem(
+              text = {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                ) {
+                  Box(
+                    modifier = Modifier
+                      .size(IconSize.statusDot)
+                      .clip(CircleShape)
+                      .background(dotColor)
+                  )
+                  Text(
+                    text = item.config.cylinderName,
+                    style = AquaTextStyles.bodySm,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isSelected) InkPrimary else InkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                  )
+                  Text(
+                    text = trailingStat,
+                    style = AquaTextStyles.monoCaption,
+                    color = dotColor
+                  )
+                }
+              },
+              onClick = {
+                menuExpanded = false
+                if (!isSelected) onSelectCylinder(item.config.id)
+              }
+            )
+          }
+
+          HorizontalDivider(color = StarphireRimSubtle)
+
+          DropdownMenuItem(
+            text = {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+              ) {
+                AquaIcon(type = AquaIconType.EDIT, tint = StarphireCyan, size = IconSize.xs)
+                Text("Edit Cylinder", style = AquaTextStyles.bodySm, color = InkPrimary)
+              }
+            },
+            onClick = {
+              menuExpanded = false
+              onEditCurrentCylinder()
+            }
+          )
+
+          DropdownMenuItem(
+            text = {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+              ) {
+                AquaIcon(type = AquaIconType.PLUS, tint = PearlEmerald, size = IconSize.xs)
+                Text("Add Cylinder", style = AquaTextStyles.bodySm, color = PearlEmerald)
+              }
+            },
+            onClick = {
+              menuExpanded = false
+              onAddCylinder()
+            }
+          )
+
+          if (onDeleteCurrentCylinder != null) {
+            DropdownMenuItem(
+              text = {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                ) {
+                  AquaIcon(type = AquaIconType.TRASH, tint = DropCheckerCoral, size = IconSize.xs)
+                  Text("Delete Cylinder", style = AquaTextStyles.bodySm, color = DropCheckerCoral)
+                }
+              },
+              onClick = {
+                menuExpanded = false
+                onDeleteCurrentCylinder()
+              }
+            )
+          }
+        }
+      }
+
+      Spacer(modifier = Modifier.width(Spacing.sm))
+
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        HeaderGlassIconButton(
+          iconType = AquaIconType.TAB_LEDGER,
+          tint = InkSecondary,
+          onClick = onHistoryClick
+        )
+        HeaderGlassIconButton(
+          iconType = AquaIconType.TAB_SETTINGS,
+          tint = InkSecondary,
+          onClick = onSettingsClick
         )
       }
-    }
+    } else {
+      // Unconfigured First-Run Header
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+      ) {
+        AquaIcon(
+          type = AquaIconType.BRAND_DROPLET,
+          tint = PearlEmerald,
+          size = IconSize.emblem
+        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+        ) {
+          Text(
+            text = "AquaCO2",
+            style = AquaTextStyles.brandPrimary,
+            color = InkPrimary
+          )
+          Text(
+            text = "Pulse",
+            style = AquaTextStyles.brandSecondary,
+            color = PearlEmerald
+          )
+        }
+      }
 
-    Row(
-      horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-      verticalAlignment = Alignment.CenterVertically
-    ) {
       HeaderGlassIconButton(
-        iconType = AquaIconType.OTA_UPDATE,
-        tint = StarphireCyan,
-        onClick = onUpdateClick
-      )
-      HeaderGlassIconButton(
-        iconType = AquaIconType.ALERT_BELL,
+        iconType = AquaIconType.TAB_SETTINGS,
         tint = InkSecondary,
-        onClick = onAlertsClick
+        onClick = onSettingsClick
       )
     }
   }
@@ -580,126 +829,6 @@ private fun HeaderGlassIconButton(
 }
 
 @Composable
-private fun FloatingGlassDock(
-  activeTab: DashboardTab,
-  historyCount: Int,
-  onSelectTab: (DashboardTab) -> Unit,
-  modifier: Modifier = Modifier
-) {
-  val dockShape = RoundedCornerShape(Radius.pill)
-  val rimBrush = Brush.verticalGradient(
-    listOf(StarphireRimBright, StarphireRimMid, StarphireRimSubtle)
-  )
-
-  Row(
-    modifier = modifier
-      .fillMaxWidth()
-      .height(VesselTokens.dockHeight)
-      .shadow(elevation = Elevation.dock, shape = dockShape, clip = false)
-      .clip(dockShape)
-      .background(GlassDockBackdrop)
-      .border(StrokeTokens.hairline, rimBrush, dockShape)
-      .padding(Spacing.xs),
-    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-    verticalAlignment = Alignment.CenterVertically
-  ) {
-    DockTabItem(
-      label = "Vessel",
-      iconType = AquaIconType.TAB_VESSEL,
-      selected = activeTab == DashboardTab.DASHBOARD,
-      badgeText = null,
-      onClick = { onSelectTab(DashboardTab.DASHBOARD) },
-      modifier = Modifier.weight(1f)
-    )
-    DockTabItem(
-      label = "Ledger",
-      iconType = AquaIconType.TAB_LEDGER,
-      selected = activeTab == DashboardTab.HISTORY,
-      badgeText = if (historyCount > 0) historyCount.toString() else null,
-      onClick = { onSelectTab(DashboardTab.HISTORY) },
-      modifier = Modifier.weight(1f)
-    )
-    DockTabItem(
-      label = "System",
-      iconType = AquaIconType.TAB_SETTINGS,
-      selected = activeTab == DashboardTab.SETTINGS,
-      badgeText = null,
-      onClick = { onSelectTab(DashboardTab.SETTINGS) },
-      modifier = Modifier.weight(1f)
-    )
-  }
-}
-
-@Composable
-private fun DockTabItem(
-  label: String,
-  iconType: AquaIconType,
-  selected: Boolean,
-  badgeText: String?,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier
-) {
-  val pillShape = RoundedCornerShape(Radius.pill)
-  val tint by animateColorAsState(
-    targetValue = if (selected) PearlEmerald else InkSecondary,
-    animationSpec = tween(durationMillis = 200),
-    label = "dockItemTint"
-  )
-  val bgColor by animateColorAsState(
-    targetValue = if (selected) PearlEmerald.copy(alpha = AlphaTokens.mediumTint) else Color.Transparent,
-    animationSpec = tween(durationMillis = 200),
-    label = "dockItemBg"
-  )
-  val borderColor by animateColorAsState(
-    targetValue = if (selected) PearlEmerald.copy(alpha = AlphaTokens.rimSoft) else Color.Transparent,
-    animationSpec = tween(durationMillis = 200),
-    label = "dockItemBorder"
-  )
-
-  Row(
-    modifier = modifier
-      .fillMaxHeight()
-      .clip(pillShape)
-      .background(bgColor)
-      .border(StrokeTokens.hairline, borderColor, pillShape)
-      .clickable(
-        interactionSource = remember { MutableInteractionSource() },
-        indication = null,
-        onClick = onClick
-      ),
-    horizontalArrangement = Arrangement.Center,
-    verticalAlignment = Alignment.CenterVertically
-  ) {
-    AquaIcon(type = iconType, tint = tint, size = IconSize.sm)
-    Spacer(modifier = Modifier.width(Spacing.xs))
-    Text(
-      text = label,
-      style = AquaTextStyles.caption,
-      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-      color = tint,
-      maxLines = 1,
-      softWrap = false,
-      overflow = TextOverflow.Ellipsis
-    )
-    if (badgeText != null) {
-      Spacer(modifier = Modifier.width(Spacing.xs))
-      Box(
-        modifier = Modifier
-          .clip(RoundedCornerShape(Radius.pill))
-          .background(if (selected) PearlEmerald.copy(alpha = AlphaTokens.strongTint) else GlassWell)
-          .padding(horizontal = Spacing.xs, vertical = Spacing.xxs)
-      ) {
-        Text(
-          text = badgeText,
-          style = AquaTextStyles.monoMicro,
-          color = if (selected) PearlMintGlow else InkTertiary
-        )
-      }
-    }
-  }
-}
-
-@Composable
 private fun UnconfiguredVesselShowcase(
   onConfigureClick: () -> Unit
 ) {
@@ -717,7 +846,7 @@ private fun UnconfiguredVesselShowcase(
   Box(
     modifier = Modifier
       .fillMaxSize()
-      .padding(bottom = Spacing.dockClearance),
+      .padding(bottom = Spacing.xxl),
     contentAlignment = Alignment.Center
   ) {
     RimlessGlassSurface(
@@ -726,7 +855,6 @@ private fun UnconfiguredVesselShowcase(
       accentRim = PearlEmerald,
       contentPadding = PaddingValues(Spacing.xl)
     ) {
-      // Sculptural Glass CO2 Vessel & Rising Micro-Bubbles Artwork
       Canvas(
         modifier = Modifier
           .fillMaxWidth()
@@ -736,7 +864,6 @@ private fun UnconfiguredVesselShowcase(
         val h = size.height
         val cx = w * 0.5f
 
-        // Soft emerald backlight behind glass cylinder
         drawCircle(
           brush = Brush.radialGradient(
             listOf(PearlEmerald.copy(alpha = AlphaTokens.glowSoft), Color.Transparent),
@@ -747,7 +874,6 @@ private fun UnconfiguredVesselShowcase(
           center = Offset(cx, h * 0.52f)
         )
 
-        // Minimalist pressurized CO2 vessel outline
         val bottleW = h * 0.42f
         val bottleH = h * 0.64f
         val bottleTop = h * 0.26f
@@ -769,7 +895,6 @@ private fun UnconfiguredVesselShowcase(
           style = Stroke(width = StrokeTokens.medium.toPx())
         )
 
-        // Brass/titanium valve neck & wheel
         drawLine(
           color = TitaniumSilver,
           start = Offset(cx, h * 0.14f),
@@ -785,7 +910,6 @@ private fun UnconfiguredVesselShowcase(
           cap = StrokeCap.Round
         )
 
-        // Rising ambient bubbles inside the cylinder silhouette
         listOf(
           Triple(0.0f, -0.14f, 4.5f),
           Triple(0.32f, 0.10f, 3.5f),
@@ -810,25 +934,17 @@ private fun UnconfiguredVesselShowcase(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
       ) {
-        AquaStatusPill(
-          label = "ZERO DEMO DATA",
-          accentColor = StarphireCyan,
-          showPulseDot = false
-        )
-
-        Spacer(modifier = Modifier.height(Spacing.md))
-
         Text(
-          text = "Calibrate Your CO2 Vessel",
+          text = "Add Your Cylinder",
           style = AquaTextStyles.displayNumber,
           textAlign = TextAlign.Center,
           color = InkPrimary
         )
 
-        Spacer(modifier = Modifier.height(Spacing.sm))
+        Spacer(modifier = Modifier.height(Spacing.xs))
 
         Text(
-          text = "Enter your bottle's tare and full weights to activate live gas tracking, daily photoperiod monitoring, and early refill alerts.",
+          text = "Track CO2 level, timer, and refill alerts.",
           style = AquaTextStyles.bodySm,
           textAlign = TextAlign.Center,
           color = InkSecondary
@@ -847,7 +963,7 @@ private fun UnconfiguredVesselShowcase(
           )
         ) {
           Text(
-            text = "Configure Cylinder Now",
+            text = "Set Up Cylinder",
             style = AquaTextStyles.body,
             fontWeight = FontWeight.Bold
           )

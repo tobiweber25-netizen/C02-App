@@ -7,6 +7,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,17 +55,10 @@ fun ScaleCheckInDialog(
     }
   }
 
-  val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
-
-  val subtitleText = if (hasRegulator) {
-    "Weigh bottle + gas + regulator together to snap remaining CO2 and calibrate your burn rate."
-  } else {
-    "Weigh the bare bottle + gas only (no regulator) to snap remaining CO2 and calibrate your burn rate."
-  }
+  val dateFormatter = remember { SimpleDateFormat("dd MMM", Locale.getDefault()) }
 
   AquaModalSheet(
-    title = "Scale Check-In Calibration",
-    subtitle = subtitleText,
+    title = "Scale Check-In",
     iconType = AquaIconType.SCALE_BALANCE,
     accentColor = DropCheckerOptimal,
     onDismiss = onDismiss
@@ -77,37 +71,43 @@ fun ScaleCheckInDialog(
       verticalArrangement = Arrangement.spacedBy(Spacing.md)
     ) {
       val modeAccent = if (hasRegulator) DropCheckerOptimal else StarphireCyan
+      val scaleInfoMessage = if (hasRegulator) {
+        String.format(
+          Locale.US,
+          "Weigh the bottle with the regulator still attached.\n\nEmpty bottle (%,d g) + regulator (%,d g) = %,d g empty base.\nFull weight: %,d g.",
+          bareTare.roundToInt(),
+          regulatorWeight.roundToInt(),
+          emptyBase.roundToInt(),
+          fullGross.roundToInt()
+        )
+      } else {
+        String.format(
+          Locale.US,
+          "Weigh the bare bottle without the regulator attached.\n\nEmpty bottle: %,d g.\nFull weight: %,d g.",
+          emptyBase.roundToInt(),
+          fullGross.roundToInt()
+        )
+      }
+
       GlassInsetWell(
         modifier = Modifier.fillMaxWidth(),
-        borderColor = modeAccent.copy(alpha = AlphaTokens.rimMedium),
-        contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm)
+        borderColor = modeAccent.copy(alpha = AlphaTokens.rimSoft),
+        contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.xs)
       ) {
-        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
           Text(
-            text = if (hasRegulator) "WEIGH WITH REGULATOR ATTACHED" else "WEIGH BARE BOTTLE (NO REGULATOR)",
+            text = if (hasRegulator) "WITH REGULATOR" else "BARE BOTTLE",
             style = AquaTextStyles.monoMicro,
             color = modeAccent
           )
-          Text(
-            text = if (hasRegulator) {
-              String.format(
-                Locale.US,
-                "Empty bottle %,dg + Regulator %,dg = %,dg empty base • Full: %,dg",
-                bareTare.roundToInt(),
-                regulatorWeight.roundToInt(),
-                emptyBase.roundToInt(),
-                fullGross.roundToInt()
-              )
-            } else {
-              String.format(
-                Locale.US,
-                "Empty bottle tare: %,dg • Full gross: %,dg",
-                emptyBase.roundToInt(),
-                fullGross.roundToInt()
-              )
-            },
-            style = AquaTextStyles.caption,
-            color = InkSecondary
+          AquaInfoButton(
+            title = "How to Weigh",
+            message = scaleInfoMessage,
+            accentColor = modeAccent
           )
         }
       }
@@ -115,16 +115,18 @@ fun ScaleCheckInDialog(
       OutlinedTextField(
         value = weightText,
         onValueChange = { weightText = it },
-        label = {
-          Text(
-            if (hasRegulator) {
-              "Current Scale Weight (g) — Bottle + Gas + Regulator"
-            } else {
-              "Current Scale Weight (g) — Bottle + Gas Only"
-            }
-          )
+        label = { Text("Current Weight") },
+        placeholder = { Text("~${estimatedGross.roundToInt()}") },
+        suffix = { AquaUnitSuffix("g") },
+        supportingText = validation.message?.let { msg ->
+          {
+            Text(
+              text = msg,
+              style = AquaTextStyles.caption,
+              color = if (validation.isWarningOnly) DropCheckerAmber else DropCheckerCoral
+            )
+          }
         },
-        placeholder = { Text("Estimated ~${estimatedGross.roundToInt()}g") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
         isError = weightText.isNotBlank() && !isValid,
@@ -132,18 +134,6 @@ fun ScaleCheckInDialog(
         colors = aquaTextFieldColors(DropCheckerOptimal),
         modifier = Modifier.fillMaxWidth()
       )
-
-      if (validation.message != null) {
-        val messageColor = when {
-          validation.isWarningOnly -> DropCheckerAmber
-          else -> DropCheckerCoral
-        }
-        Text(
-          text = validation.message,
-          style = AquaTextStyles.caption,
-          color = messageColor
-        )
-      }
 
       val previewAccent = when {
         preview?.possibleLeakDetected == true -> DropCheckerCoral
@@ -158,24 +148,13 @@ fun ScaleCheckInDialog(
         contentPadding = PaddingValues(Spacing.md)
       ) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-          Text(
-            text = when {
-              preview == null -> "ENTER SCALE READING TO PREVIEW"
-              preview.possibleLeakDetected -> "CALIBRATION + POSSIBLE LEAK WARNING"
-              preview.willRecalibrateRate -> "BURN RATE CALIBRATION LOCK"
-              else -> "REMAINING WEIGHT SNAP ONLY"
-            },
-            style = AquaTextStyles.monoMicro,
-            color = previewAccent
-          )
-
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
           ) {
-            Text(text = "Total CO2 Consumed", style = AquaTextStyles.caption, color = InkSecondary)
+            Text(text = "Used", style = AquaTextStyles.caption, color = InkSecondary)
             Text(
-              text = String.format(Locale.US, "%,dg", (preview?.exactConsumedGrams ?: 0.0).roundToInt()),
+              text = if (preview != null) String.format(Locale.US, "%,d g", preview.exactConsumedGrams.roundToInt()) else "--",
               style = AquaTextStyles.monoBody,
               color = InkPrimary
             )
@@ -185,32 +164,20 @@ fun ScaleCheckInDialog(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
           ) {
-            Text(text = "Snap Remaining Net CO2", style = AquaTextStyles.caption, color = InkSecondary)
+            Text(text = "Remaining", style = AquaTextStyles.caption, color = InkSecondary)
             Text(
-              text = String.format(
-                Locale.US,
-                "%,dg / %,dg",
-                (preview?.remainingAfterGrams ?: 0.0).roundToInt(),
-                projection.config.initialNetCo2Grams.roundToInt()
-              ),
+              text = if (preview != null) {
+                String.format(
+                  Locale.US,
+                  "%,d / %,d g",
+                  preview.remainingAfterGrams.roundToInt(),
+                  projection.config.initialNetCo2Grams.roundToInt()
+                )
+              } else {
+                "--"
+              },
               style = AquaTextStyles.monoBody,
               color = if (preview != null) previewAccent else InkSecondary
-            )
-          }
-
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-          ) {
-            Text(text = "Resulting Mass / Bubble", style = AquaTextStyles.caption, color = InkSecondary)
-            Text(
-              text = String.format(
-                Locale.US,
-                "%.5fg",
-                preview?.resultingGramsPerBubble ?: projection.activeGramsPerBubble
-              ),
-              style = AquaTextStyles.monoCaption,
-              color = if (preview?.willRecalibrateRate == true) PearlEmerald else InkTertiary
             )
           }
 
@@ -219,32 +186,28 @@ fun ScaleCheckInDialog(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
-              Text(text = "Updated Empty Est. (0g)", style = AquaTextStyles.caption, color = InkSecondary)
+              Text(text = "Empty Est.", style = AquaTextStyles.caption, color = InkSecondary)
               Text(
                 text = dateFormatter.format(Date(preview.projectedEmptyMillis)),
-                style = AquaTextStyles.monoCaption,
+                style = AquaTextStyles.monoBody,
                 color = InkPrimary
               )
             }
           }
 
-          if (preview != null) {
+          if (preview?.possibleLeakDetected == true) {
             Spacer(modifier = Modifier.height(Spacing.xxs))
             Text(
-              text = if (preview.possibleLeakDetected) {
-                "Warning: CO2 drop is much faster than normal for your BPS & pressure—check for slow leaks."
-              } else {
-                preview.feedbackMessage
-              },
+              text = "High gas loss — check for leaks",
               style = AquaTextStyles.caption,
-              color = if (preview.possibleLeakDetected) DropCheckerCoral else InkSecondary
+              color = DropCheckerCoral
             )
           }
         }
       }
     }
 
-    Spacer(modifier = Modifier.height(Spacing.xl))
+    Spacer(modifier = Modifier.height(Spacing.lg))
 
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -274,7 +237,7 @@ fun ScaleCheckInDialog(
         )
       ) {
         Text(
-          text = if (preview?.willRecalibrateRate == true) "Calibrate & Lock" else "Save Weight",
+          text = if (preview?.willRecalibrateRate == true) "Calibrate" else "Save",
           style = AquaTextStyles.bodySm,
           fontWeight = FontWeight.Bold
         )

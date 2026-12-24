@@ -28,7 +28,8 @@ fun BottleFleetSheet(
   onMarkSpareRefilled: (Long) -> Unit,
   onDeleteCylinder: (Long) -> Unit,
   onAddNewBottle: () -> Unit,
-  onActivateReady: (Long) -> Unit = {}
+  onActivateReady: (Long) -> Unit = {},
+  onEditCylinder: (Long) -> Unit = {}
 ) {
   val outgoingActive = when {
     activeProjection?.config?.bottleStatus == BottleStatus.ACTIVE -> activeProjection
@@ -45,10 +46,10 @@ fun BottleFleetSheet(
     AlertDialog(
       onDismissRequest = { bottleToDelete = null },
       shape = RoundedCornerShape(Radius.xl),
-      title = { Text("Remove Bottle?", style = AquaTextStyles.cardTitle, color = InkPrimary) },
+      title = { Text("Delete Cylinder?", style = AquaTextStyles.cardTitle, color = InkPrimary) },
       text = {
         Text(
-          text = "Remove '${target.config.cylinderName}' and its ledger history from your bottle fleet?",
+          text = "Delete '${target.config.cylinderName}' and its history?",
           style = AquaTextStyles.bodySm,
           color = InkSecondary
         )
@@ -62,7 +63,7 @@ fun BottleFleetSheet(
           shape = RoundedCornerShape(Radius.md),
           colors = ButtonDefaults.buttonColors(containerColor = DropCheckerCoral, contentColor = OnDropCheckerCritical)
         ) {
-          Text("Remove", fontWeight = FontWeight.Bold)
+          Text("Delete", fontWeight = FontWeight.Bold)
         }
       },
       dismissButton = {
@@ -74,12 +75,10 @@ fun BottleFleetSheet(
     )
   }
 
-  val needsRefillCount = allCylinders.count { it.config.bottleStatus == BottleStatus.NEEDS_REFILL }
   val hasSpareReady = allCylinders.any { it.config.bottleStatus == BottleStatus.SPARE_FULL }
 
   AquaModalSheet(
-    title = "CO2 Bottle Fleet & Spares",
-    subtitle = "Switch between tanks or one-tap swap in a full spare cylinder.",
+    title = "Cylinders",
     iconType = AquaIconType.CYLINDER_REFILL,
     accentColor = PearlEmerald,
     onDismiss = onDismiss
@@ -89,26 +88,8 @@ fun BottleFleetSheet(
         .fillMaxWidth()
         .weight(1f, fill = false)
         .verticalScroll(rememberScrollState()),
-      verticalArrangement = Arrangement.spacedBy(Spacing.md)
+      verticalArrangement = Arrangement.spacedBy(Spacing.sm)
     ) {
-      if (needsRefillCount > 0) {
-        GlassInsetWell(
-          modifier = Modifier.fillMaxWidth(),
-          borderColor = DropCheckerAmber.copy(alpha = AlphaTokens.rimMedium),
-          contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm)
-        ) {
-          Text(
-            text = if (needsRefillCount == 1) {
-              "1 spare cylinder is waiting to be refilled at the shop."
-            } else {
-              "$needsRefillCount spare cylinders are waiting to be refilled at the shop."
-            },
-            style = AquaTextStyles.caption,
-            color = DropCheckerAmber
-          )
-        }
-      }
-
       if (hasSpareReady && canCarryCalibration) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -124,7 +105,7 @@ fun BottleFleetSheet(
             )
           )
           Text(
-            text = "Carry calibrated burn rate when swapping in a spare",
+            text = "Keep calibration on swap",
             style = AquaTextStyles.caption,
             color = InkPrimary
           )
@@ -154,7 +135,7 @@ fun BottleFleetSheet(
           ) {
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = item.config.cylinderName + if (isCurrent) " (Viewing)" else "",
+                text = item.config.cylinderName,
                 style = AquaTextStyles.bodySm,
                 fontWeight = FontWeight.SemiBold,
                 color = InkPrimary
@@ -163,9 +144,7 @@ fun BottleFleetSheet(
               Text(
                 text = String.format(
                   Locale.US,
-                  "%s %,dg • %,dg / %,dg CO2 (%s%%)",
-                  if (item.config.includeRegulatorWeight && item.config.regulatorWeightGrams > 0.0) "Tare+Reg" else "Tare",
-                  item.config.effectiveTareWeightGrams.roundToInt(),
+                  "%,d / %,d g · %s%%",
                   item.remainingCo2Grams.roundToInt(),
                   item.config.initialNetCo2Grams.roundToInt(),
                   Co2DisplayFormat.formatRemainingPercent(item)
@@ -177,7 +156,7 @@ fun BottleFleetSheet(
             AquaStatusPill(
               label = when (item.config.bottleStatus) {
                 BottleStatus.ACTIVE -> "ACTIVE"
-                BottleStatus.READY -> "READY"
+                BottleStatus.READY -> "NOT ACTIVE"
                 BottleStatus.SPARE_FULL -> "SPARE"
                 BottleStatus.NEEDS_REFILL -> "REFILL"
               },
@@ -204,7 +183,7 @@ fun BottleFleetSheet(
                     contentColor = OnPearlEmerald
                   )
                 ) {
-                  Text("Activate on Tank", style = AquaTextStyles.caption, fontWeight = FontWeight.Bold)
+                  Text("Activate", style = AquaTextStyles.caption, fontWeight = FontWeight.Bold)
                 }
               }
               BottleStatus.SPARE_FULL -> {
@@ -218,7 +197,7 @@ fun BottleFleetSheet(
                     contentColor = OnPearlEmerald
                   )
                 ) {
-                  Text("Swap Onto Tank", style = AquaTextStyles.caption, fontWeight = FontWeight.Bold)
+                  Text("Swap In", style = AquaTextStyles.caption, fontWeight = FontWeight.Bold)
                 }
               }
               BottleStatus.NEEDS_REFILL -> {
@@ -230,7 +209,7 @@ fun BottleFleetSheet(
                   colors = ButtonDefaults.outlinedButtonColors(contentColor = StarphireCyan),
                   border = BorderStroke(StrokeTokens.hairline, StarphireCyan.copy(alpha = AlphaTokens.rimMedium))
                 ) {
-                  Text("Mark Refilled (Full Spare)", style = AquaTextStyles.caption, fontWeight = FontWeight.SemiBold)
+                  Text("Mark Full", style = AquaTextStyles.caption, fontWeight = FontWeight.SemiBold)
                 }
               }
               BottleStatus.ACTIVE -> {
@@ -243,29 +222,37 @@ fun BottleFleetSheet(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = PearlEmerald),
                     border = BorderStroke(StrokeTokens.hairline, PearlEmerald.copy(alpha = AlphaTokens.rimSoft))
                   ) {
-                    Text("Switch to Tank", style = AquaTextStyles.caption, fontWeight = FontWeight.SemiBold)
+                    Text("View", style = AquaTextStyles.caption, fontWeight = FontWeight.SemiBold)
                   }
                 }
               }
             }
 
-            if (allCylinders.size > 1 && !isCurrent) {
-              OutlinedButton(
-                onClick = { bottleToDelete = item },
-                shape = RoundedCornerShape(Radius.sm),
-                contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.xs),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = DropCheckerCoral),
-                border = BorderStroke(StrokeTokens.hairline, DropCheckerCoral.copy(alpha = AlphaTokens.rimSoft))
-              ) {
-                Text("Remove", style = AquaTextStyles.caption)
-              }
+            OutlinedButton(
+              onClick = { onEditCylinder(item.config.id) },
+              shape = RoundedCornerShape(Radius.sm),
+              contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.xs),
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = StarphireCyan),
+              border = BorderStroke(StrokeTokens.hairline, StarphireCyan.copy(alpha = AlphaTokens.rimSoft))
+            ) {
+              Text("Edit", style = AquaTextStyles.caption)
+            }
+
+            OutlinedButton(
+              onClick = { bottleToDelete = item },
+              shape = RoundedCornerShape(Radius.sm),
+              contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.xs),
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = DropCheckerCoral),
+              border = BorderStroke(StrokeTokens.hairline, DropCheckerCoral.copy(alpha = AlphaTokens.rimSoft))
+            ) {
+              Text("Delete", style = AquaTextStyles.caption)
             }
           }
         }
       }
     }
 
-    Spacer(modifier = Modifier.height(Spacing.lg))
+    Spacer(modifier = Modifier.height(Spacing.md))
 
     Button(
       onClick = onAddNewBottle,
@@ -277,7 +264,7 @@ fun BottleFleetSheet(
       )
     ) {
       Text(
-        text = "+ Add Spare Bottle or Tank",
+        text = "+ Add Cylinder",
         style = AquaTextStyles.bodySm,
         fontWeight = FontWeight.Bold
       )

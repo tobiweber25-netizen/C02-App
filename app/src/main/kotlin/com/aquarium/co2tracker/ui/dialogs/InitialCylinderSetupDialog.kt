@@ -1,5 +1,6 @@
 package com.aquarium.co2tracker.ui.dialogs
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,8 +32,8 @@ fun InitialCylinderSetupDialog(
   onConfirm: (CylinderConfig) -> Unit
 ) {
   val defaultName = when {
-    isAddBottleMode -> "Spare CO2 Cylinder"
-    else -> currentConfig?.cylinderName ?: "Primary CO2 Cylinder"
+    isAddBottleMode -> "Spare Cylinder"
+    else -> currentConfig?.cylinderName ?: "Main Tank"
   }
   var cylinderNameText by remember { mutableStateOf(defaultName) }
   var bottleStatus by remember {
@@ -100,7 +101,6 @@ fun InitialCylinderSetupDialog(
   var dangerThresholdText by remember { mutableStateOf(Co2DisplayFormat.formatEditableDecimal(currentConfig?.dangerThresholdPercent ?: 10.0)) }
   var leadTimeDaysText by remember { mutableStateOf((currentConfig?.notificationLeadTimeDays ?: 5).toString()) }
 
-  // Upgrade #3: Carry-over calibration & Refill Cost
   val canCarryCalibration = !isEditSettingsMode && !isAddBottleMode && previousCalibratedCoeff != null
   var carryCalibration by remember { mutableStateOf(canCarryCalibration) }
   var refillCostText by remember {
@@ -109,12 +109,12 @@ fun InitialCylinderSetupDialog(
     )
   }
 
-  // Upgrade #5: Refill Shop Open Days & Reconnect Leak Checklist
   var shopDaysMask by remember { mutableIntStateOf(currentConfig?.refillShopDaysMask ?: CylinderConfig.ALL_DAYS_MASK) }
   var shopNameText by remember { mutableStateOf(currentConfig?.refillShopName.orEmpty()) }
   var checkWasher by remember { mutableStateOf(false) }
   var checkNutTight by remember { mutableStateOf(false) }
   var checkSoapTest by remember { mutableStateOf(false) }
+  var showMoreOptions by remember { mutableStateOf(false) }
 
   val validation = Co2InputValidator.validateSetupInputs(
     tareWeightText = tareWeightText,
@@ -136,6 +136,11 @@ fun InitialCylinderSetupDialog(
     fallbackEndMinutes = currentConfig?.solenoidEndMinutes ?: (18 * 60)
   )
 
+  val hasAdvancedError = !validation.isElevationValid ||
+    !validation.isDangerValid ||
+    !validation.isLeadValid ||
+    !validation.isCostValid
+
   val isValid = validation.isValid
   val effectiveTare = validation.effectiveTareGrams
   val calculatedNetCo2 = validation.netCo2Grams
@@ -150,19 +155,14 @@ fun InitialCylinderSetupDialog(
   val activeHoursPerDay = Co2PhysicsEngine.calculateActiveSolenoidHoursPerDay(startTotalMinutes, endTotalMinutes)
 
   val sheetTitle = when {
-    isAddBottleMode -> "Add Spare Bottle or Tank"
-    isEditSettingsMode -> "Edit Cylinder Settings"
-    else -> "Cylinder Setup & Refill"
-  }
-  val sheetSubtitle = when {
-    isAddBottleMode -> "Save another cylinder with its empty weight for quick swaps or multi-tank tracking."
-    isEditSettingsMode -> "Update pressure, weights, shop days, or alert margins without erasing your ledger."
-    else -> "Configure bottle weights, refill shop days, and optional carry-over calibration."
+    isAddBottleMode -> "Add Cylinder"
+    isEditSettingsMode -> "Edit Cylinder"
+    currentConfig == null -> "Set Up Cylinder"
+    else -> "New Refill"
   }
 
   AquaModalSheet(
     title = sheetTitle,
-    subtitle = sheetSubtitle,
     iconType = AquaIconType.CYLINDER_REFILL,
     accentColor = PearlEmerald,
     onDismiss = onDismiss
@@ -174,9 +174,8 @@ fun InitialCylinderSetupDialog(
         .verticalScroll(rememberScrollState()),
       verticalArrangement = Arrangement.spacedBy(Spacing.md)
     ) {
-      // Bottle Role / Activation Status picker
+      // Status selector (only when creating or refilling)
       if (isAddBottleMode) {
-        AquaSectionHeader(title = "Bottle Role")
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
@@ -204,7 +203,6 @@ fun InitialCylinderSetupDialog(
           )
         }
       } else if (!isEditSettingsMode) {
-        AquaSectionHeader(title = "Activation Status")
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
@@ -219,28 +217,28 @@ fun InitialCylinderSetupDialog(
           FilterChip(
             selected = bottleStatus == BottleStatus.ACTIVE,
             onClick = { bottleStatus = BottleStatus.ACTIVE },
-            label = { Text("Active on Tank", style = AquaTextStyles.caption, maxLines = 1) },
+            label = { Text("Active Now", style = AquaTextStyles.caption, maxLines = 1) },
             colors = aquaChipColors(PearlEmerald),
             modifier = Modifier.weight(1f)
           )
         }
-        if (bottleStatus == BottleStatus.READY) {
-          Text(
-            text = "Saves all weights and settings at 100% with zero tracking until you tap Activate on Tank.",
-            style = AquaTextStyles.caption,
-            color = InkSecondary
-          )
-        }
       }
 
-      // 1. Cylinder Identity & Weights
-      AquaSectionHeader(title = "Bottle Weight & Gas Mass")
+      // 1. Name & Weights
+      AquaSectionHeader(
+        title = "Weights",
+        infoTitle = "Cylinder Weights",
+        infoMessage = "• Empty Weight: Empty bottle alone (no gas, no regulator — usually stamped on the neck).\n\n" +
+          "• Include regulator: Turn on if you weigh with the regulator attached. Its weight is added to your empty base.\n\n" +
+          "• Full Weight: Full bottle on the scale (with regulator if checked, or bare bottle if unchecked).\n\n" +
+          "• Net CO2: Full Weight minus Empty Base."
+      )
 
       OutlinedTextField(
         value = cylinderNameText,
         onValueChange = { cylinderNameText = it },
-        label = { Text("Tank / Cylinder Name") },
-        placeholder = { Text("e.g. ADA 90P Rimless CO2") },
+        label = { Text("Cylinder Name") },
+        placeholder = { Text("Main Tank") },
         singleLine = true,
         shape = RoundedCornerShape(Radius.md),
         colors = aquaTextFieldColors(PearlEmerald),
@@ -250,15 +248,11 @@ fun InitialCylinderSetupDialog(
       OutlinedTextField(
         value = tareWeightText,
         onValueChange = { tareWeightText = it },
-        label = { Text("Tare Weight (g)") },
-        placeholder = { Text("e.g. 3350") },
-        supportingText = {
-          Text(
-            text = validation.tareErrorMessage
-              ?: "Empty bottle alone — no gas, no regulator (often stamped on neck).",
-            style = AquaTextStyles.caption,
-            color = if (validation.tareErrorMessage != null) DropCheckerCoral else InkSecondary
-          )
+        label = { Text("Empty Weight") },
+        placeholder = { Text("3350") },
+        suffix = { AquaUnitSuffix("g") },
+        supportingText = validation.tareErrorMessage?.let { err ->
+          { Text(text = err, style = AquaTextStyles.caption, color = DropCheckerCoral) }
         },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
@@ -285,34 +279,23 @@ fun InitialCylinderSetupDialog(
             uncheckedColor = StarphireRimBright
           )
         )
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = "Weighed with regulator attached",
-            style = AquaTextStyles.bodySm,
-            fontWeight = FontWeight.Medium,
-            color = InkPrimary
-          )
-          Text(
-            text = "Adds Regulator Weight to Tare Weight so Net CO2 and future scale check-ins stay accurate.",
-            style = AquaTextStyles.caption,
-            color = InkSecondary
-          )
-        }
+        Text(
+          text = "Include regulator weight",
+          style = AquaTextStyles.bodySm,
+          color = InkPrimary,
+          modifier = Modifier.weight(1f)
+        )
       }
 
       if (includeRegulator) {
         OutlinedTextField(
           value = regulatorWeightText,
           onValueChange = { regulatorWeightText = it },
-          label = { Text("Regulator Weight (g)") },
-          placeholder = { Text("e.g. 600") },
-          supportingText = {
-            Text(
-              text = validation.regulatorErrorMessage
-                ?: "Added to Tare Weight so Net CO2 and future scale check-ins stay accurate.",
-              style = AquaTextStyles.caption,
-              color = if (validation.regulatorErrorMessage != null) DropCheckerCoral else InkSecondary
-            )
+          label = { Text("Regulator Weight") },
+          placeholder = { Text("600") },
+          suffix = { AquaUnitSuffix("g") },
+          supportingText = validation.regulatorErrorMessage?.let { err ->
+            { Text(text = err, style = AquaTextStyles.caption, color = DropCheckerCoral) }
           },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
@@ -326,26 +309,11 @@ fun InitialCylinderSetupDialog(
       OutlinedTextField(
         value = fullGrossText,
         onValueChange = { fullGrossText = it },
-        label = {
-          Text(
-            if (includeRegulator) {
-              "Full Gross Weight (g) — With Regulator"
-            } else {
-              "Full Gross Weight (g) — Bottle + Gas"
-            }
-          )
-        },
-        placeholder = { Text(if (includeRegulator) "e.g. 5450" else "e.g. 4850") },
-        supportingText = {
-          Text(
-            text = validation.grossErrorMessage ?: if (includeRegulator) {
-              "Full bottle with gas AND regulator attached on the scale."
-            } else {
-              "Full bottle with gas only (no regulator attached)."
-            },
-            style = AquaTextStyles.caption,
-            color = if (validation.grossErrorMessage != null) DropCheckerCoral else InkSecondary
-          )
+        label = { Text(if (includeRegulator) "Full Weight (+ Reg)" else "Full Weight") },
+        placeholder = { Text(if (includeRegulator) "5450" else "4850") },
+        suffix = { AquaUnitSuffix("g") },
+        supportingText = validation.grossErrorMessage?.let { err ->
+          { Text(text = err, style = AquaTextStyles.caption, color = DropCheckerCoral) }
         },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
@@ -355,153 +323,154 @@ fun InitialCylinderSetupDialog(
         modifier = Modifier.fillMaxWidth()
       )
 
+      // Compact Live Net CO2 Readout
       GlassInsetWell(
         modifier = Modifier.fillMaxWidth(),
         borderColor = PearlEmerald.copy(alpha = AlphaTokens.rimMedium),
         contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm)
       ) {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Text(
-              text = "NET CO2 FILL MASS",
-              style = AquaTextStyles.monoMicro,
-              color = InkSecondary
-            )
-            Text(
-              text = if (validation.isGrossValid) {
-                String.format(Locale.US, "%,dg CO2", calculatedNetCo2.roundToInt())
-              } else {
-                "-- g CO2"
-              },
-              style = AquaTextStyles.monoLarge,
-              color = if (validation.isGrossValid) PearlEmerald else InkTertiary
-            )
-          }
-          if (includeRegulator) {
-            if (validation.isTareValid && !validation.isRegulatorError) {
-              Text(
-                text = String.format(
-                  Locale.US,
-                  "Empty Base: Tare %,dg + Regulator %,dg = %,dg",
-                  (validation.tareGrams ?: 0.0).roundToInt(),
-                  validation.effectiveRegulatorGrams.roundToInt(),
-                  effectiveTare.roundToInt()
-                ),
-                style = AquaTextStyles.caption,
-                color = InkSecondary
-              )
-            }
-            if (validation.isGrossValid) {
-              Text(
-                text = String.format(
-                  Locale.US,
-                  "Net CO2: Full Gross %,dg − Empty Base %,dg = %,dg",
-                  (validation.fullGrossGrams ?: 0.0).roundToInt(),
-                  effectiveTare.roundToInt(),
-                  calculatedNetCo2.roundToInt()
-                ),
-                style = AquaTextStyles.caption,
-                color = InkPrimary
-              )
-            }
-            Text(
-              text = "Weigh with regulator attached on all future scale check-ins.",
-              style = AquaTextStyles.caption,
-              color = StarphireCyan
-            )
-          } else {
-            if (validation.isGrossValid) {
-              Text(
-                text = String.format(
-                  Locale.US,
-                  "Net CO2: Full Gross %,dg − Empty Tare %,dg = %,dg",
-                  (validation.fullGrossGrams ?: 0.0).roundToInt(),
-                  effectiveTare.roundToInt(),
-                  calculatedNetCo2.roundToInt()
-                ),
-                style = AquaTextStyles.caption,
-                color = InkPrimary
-              )
-            }
-            Text(
-              text = "Weigh bare bottle (no regulator) on future scale check-ins.",
-              style = AquaTextStyles.caption,
-              color = InkSecondary
-            )
-          }
-        }
-      }
-
-      // Carry-Over Calibration Toggle (Upgrade #3)
-      if (canCarryCalibration) {
-        val carriedValue = previousCalibratedCoeff
-        GlassInsetWell(
+        Row(
           modifier = Modifier.fillMaxWidth(),
-          borderColor = DropCheckerOptimal.copy(alpha = AlphaTokens.rimSoft),
-          contentPadding = PaddingValues(horizontal = Spacing.sm, vertical = Spacing.xs)
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
         ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Checkbox(
-              checked = carryCalibration,
-              onCheckedChange = { carryCalibration = it },
-              colors = CheckboxDefaults.colors(
-                checkedColor = DropCheckerOptimal,
-                checkmarkColor = OnPearlEmerald,
-                uncheckedColor = StarphireRimBright
-              )
-            )
-            Column(modifier = Modifier.weight(1f)) {
+          Column {
+            Text(text = "NET CO2", style = AquaTextStyles.monoMicro, color = InkSecondary)
+            if (includeRegulator && validation.isTareValid && !validation.isRegulatorError) {
               Text(
-                text = "Carry over proven burn calibration",
-                style = AquaTextStyles.bodySm,
-                color = InkPrimary
-              )
-              Text(
-                text = String.format(
-                  Locale.US,
-                  "Keeps %.5fg/bubble from your previous fill for Day-1 accuracy",
-                  carriedValue
-                ),
-                style = AquaTextStyles.caption,
-                color = InkSecondary
+                text = String.format(Locale.US, "Base %,d g", effectiveTare.roundToInt()),
+                style = AquaTextStyles.monoCaption,
+                color = InkTertiary
               )
             }
           }
+          Text(
+            text = if (validation.isGrossValid) {
+              String.format(Locale.US, "%,d g", calculatedNetCo2.roundToInt())
+            } else {
+              "-- g"
+            },
+            style = AquaTextStyles.monoLarge,
+            color = if (validation.isGrossValid) PearlEmerald else InkTertiary
+          )
         }
       }
 
-      // Optional Refill Cost field for Refill Archive tracking
-      OutlinedTextField(
-        value = refillCostText,
-        onValueChange = { refillCostText = it },
-        label = { Text("Refill Cost (Optional)") },
-        placeholder = { Text("e.g. 150 (tracks monthly cost in archive)") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        singleLine = true,
-        isError = !validation.isCostValid,
-        shape = RoundedCornerShape(Radius.md),
-        colors = aquaTextFieldColors(StarphireCyan),
-        modifier = Modifier.fillMaxWidth()
+      if (canCarryCalibration) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Radius.sm))
+            .clickable { carryCalibration = !carryCalibration },
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Checkbox(
+            checked = carryCalibration,
+            onCheckedChange = { carryCalibration = it },
+            colors = CheckboxDefaults.colors(
+              checkedColor = DropCheckerOptimal,
+              checkmarkColor = OnPearlEmerald,
+              uncheckedColor = StarphireRimBright
+            )
+          )
+          Text(
+            text = "Keep previous calibration",
+            style = AquaTextStyles.bodySm,
+            color = InkPrimary
+          )
+        }
+      }
+
+      // 2. Timer & Bubble Rate
+      AquaSectionHeader(
+        title = "Timer & Rate",
+        trailingLabel = String.format(Locale.US, "%.1f h/day", activeHoursPerDay),
+        trailingColor = PearlEmerald,
+        infoTitle = "Timer & Rate",
+        infoMessage = "• ON / OFF: 24-hour times your CO2 solenoid turns on and off each day.\n\n" +
+          "• Bubble Rate: Bubbles per second (BPS) in your bubble counter."
       )
-      if (validation.costErrorMessage != null) {
-        Text(
-          text = validation.costErrorMessage,
-          style = AquaTextStyles.caption,
-          color = DropCheckerCoral
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+      ) {
+        OutlinedTextField(
+          value = startHourText,
+          onValueChange = { if (it.length <= 2) startHourText = it },
+          label = { Text("ON h") },
+          placeholder = { Text("10") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          singleLine = true,
+          isError = validation.schedule.isStartHourError,
+          shape = RoundedCornerShape(Radius.md),
+          colors = aquaTextFieldColors(PearlEmerald),
+          modifier = Modifier.weight(1f)
+        )
+        OutlinedTextField(
+          value = startMinText,
+          onValueChange = { if (it.length <= 2) startMinText = it },
+          label = { Text("ON m") },
+          placeholder = { Text("30") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          singleLine = true,
+          isError = validation.schedule.isStartMinuteError,
+          shape = RoundedCornerShape(Radius.md),
+          colors = aquaTextFieldColors(PearlEmerald),
+          modifier = Modifier.weight(1f)
+        )
+        OutlinedTextField(
+          value = endHourText,
+          onValueChange = { if (it.length <= 2) endHourText = it },
+          label = { Text("OFF h") },
+          placeholder = { Text("18") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          singleLine = true,
+          isError = validation.schedule.isEndHourError,
+          shape = RoundedCornerShape(Radius.md),
+          colors = aquaTextFieldColors(PearlEmerald),
+          modifier = Modifier.weight(1f)
+        )
+        OutlinedTextField(
+          value = endMinText,
+          onValueChange = { if (it.length <= 2) endMinText = it },
+          label = { Text("OFF m") },
+          placeholder = { Text("00") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          singleLine = true,
+          isError = validation.schedule.isEndMinuteError,
+          shape = RoundedCornerShape(Radius.md),
+          colors = aquaTextFieldColors(PearlEmerald),
+          modifier = Modifier.weight(1f)
         )
       }
+      if (validation.schedule.errorMessage != null) {
+        Text(text = validation.schedule.errorMessage, style = AquaTextStyles.caption, color = DropCheckerCoral)
+      }
 
-      Spacer(modifier = Modifier.height(Spacing.xs))
+      OutlinedTextField(
+        value = startingBpsText,
+        onValueChange = { startingBpsText = it },
+        label = { Text("Bubble Rate") },
+        placeholder = { Text("1.5") },
+        suffix = { AquaUnitSuffix("BPS") },
+        supportingText = validation.bpsErrorMessage?.let { err ->
+          { Text(text = err, style = AquaTextStyles.caption, color = DropCheckerCoral) }
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        singleLine = true,
+        isError = startingBpsText.isNotBlank() && !validation.isBpsValid,
+        shape = RoundedCornerShape(Radius.md),
+        colors = aquaTextFieldColors(PearlEmerald),
+        modifier = Modifier.fillMaxWidth()
+      )
 
-      // 2. Pressure & Bubble Counter Fluid
-      AquaSectionHeader(title = "Regulator Pressure & Fluid")
+      // 3. Working Pressure
+      AquaSectionHeader(
+        title = "Working Pressure",
+        infoTitle = "Working Pressure",
+        infoMessage = "Read from the smaller outlet gauge on your CO2 regulator (not the high-pressure tank gauge).\n\nMost planted aquariums run at 2.0–3.0 bar (30–45 PSI)."
+      )
 
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -511,7 +480,9 @@ fun InitialCylinderSetupDialog(
         OutlinedTextField(
           value = workingPressureText,
           onValueChange = { workingPressureText = it },
-          label = { Text("Working Pressure") },
+          label = { Text("Pressure") },
+          placeholder = { Text(if (pressureUnit == PressureUnit.BAR) "2.5" else "36") },
+          suffix = { AquaUnitSuffix(pressureUnit.symbol) },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
           singleLine = true,
           isError = workingPressureText.isNotBlank() && !validation.isPressureValid,
@@ -527,7 +498,7 @@ fun InitialCylinderSetupDialog(
           FilterChip(
             selected = pressureUnit == PressureUnit.BAR,
             onClick = { pressureUnit = PressureUnit.BAR },
-            label = { Text("Bar", style = AquaTextStyles.monoCaption) },
+            label = { Text("bar", style = AquaTextStyles.monoCaption) },
             colors = aquaChipColors(StarphireCyan),
             modifier = Modifier.weight(1f)
           )
@@ -541,297 +512,258 @@ fun InitialCylinderSetupDialog(
         }
       }
       if (validation.pressureErrorMessage != null) {
-        Text(
-          text = validation.pressureErrorMessage,
-          style = AquaTextStyles.caption,
-          color = DropCheckerCoral
-        )
+        Text(text = validation.pressureErrorMessage, style = AquaTextStyles.caption, color = DropCheckerCoral)
       }
 
-      Row(
+      // 4. Collapsible More Options (Fluid, Elevation, Alerts, Shop Days, Cost)
+      val expanded = showMoreOptions || hasAdvancedError
+      RimlessGlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+        cornerRadius = Radius.md,
+        accentRim = if (hasAdvancedError) DropCheckerCoral else null,
+        onClick = { showMoreOptions = !expanded },
+        contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.sm)
       ) {
-        FilterChip(
-          selected = fluidType == FluidType.WATER,
-          onClick = { fluidType = FluidType.WATER },
-          label = { Text(FluidType.WATER.displayName, style = AquaTextStyles.caption) },
-          colors = aquaChipColors(PearlEmerald),
-          modifier = Modifier.weight(1f)
-        )
-        FilterChip(
-          selected = fluidType == FluidType.MINERAL_OIL,
-          onClick = { fluidType = FluidType.MINERAL_OIL },
-          label = { Text(FluidType.MINERAL_OIL.displayName, style = AquaTextStyles.caption) },
-          colors = aquaChipColors(PearlEmerald),
-          modifier = Modifier.weight(1f)
-        )
-      }
-
-      Spacer(modifier = Modifier.height(Spacing.xs))
-
-      // 3. Elevation & Atmospheric Baseline
-      AquaSectionHeader(
-        title = "Atmospheric Elevation",
-        trailingLabel = String.format(Locale.US, "%.1f kPa", calculatedAtmPressureKpa),
-        trailingColor = StarphireCyan
-      )
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        OutlinedTextField(
-          value = elevationText,
-          onValueChange = { elevationText = it },
-          label = { Text("Elevation (m)") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-          singleLine = true,
-          isError = elevationText.isNotBlank() && !validation.isElevationValid,
-          shape = RoundedCornerShape(Radius.md),
-          colors = aquaTextFieldColors(StarphireCyan),
-          modifier = Modifier.weight(1f)
-        )
-
-        FilledTonalButton(
-          onClick = { elevationText = "0" },
-          shape = RoundedCornerShape(Radius.md),
-          colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = GlassWell,
-            contentColor = StarphireCyan
-          )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
         ) {
-          Text("Sea 0m", style = AquaTextStyles.monoCaption)
-        }
-
-        FilledTonalButton(
-          onClick = { elevationText = "1700" },
-          shape = RoundedCornerShape(Radius.md),
-          colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = GlassWell,
-            contentColor = StarphireCyan
+          Text(
+            text = "More options",
+            style = AquaTextStyles.bodySm,
+            fontWeight = FontWeight.Medium,
+            color = if (hasAdvancedError) DropCheckerCoral else InkSecondary
           )
-        ) {
-          Text("1700m", style = AquaTextStyles.monoCaption)
+          Text(
+            text = if (expanded) "HIDE" else "SHOW",
+            style = AquaTextStyles.monoMicro,
+            color = StarphireCyan
+          )
         }
       }
-      if (validation.elevationErrorMessage != null) {
-        Text(
-          text = validation.elevationErrorMessage,
-          style = AquaTextStyles.caption,
-          color = DropCheckerCoral
-        )
-      }
 
-      Spacer(modifier = Modifier.height(Spacing.xs))
+      AnimatedVisibility(visible = expanded) {
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(Spacing.md)
+        ) {
+          // Bubble Counter Fluid
+          AquaSectionHeader(
+            title = "Counter Fluid",
+            infoTitle = "Bubble Counter Fluid",
+            infoMessage = "Choose Water or Mineral Oil. Oil forms slightly different bubble sizes than water, improving the starting estimate."
+          )
 
-      // 4. Solenoid Photoperiod & Starting BPS
-      AquaSectionHeader(
-        title = "Solenoid Schedule & Flow",
-        trailingLabel = String.format(Locale.US, "%.1f HRS/DAY", activeHoursPerDay),
-        trailingColor = PearlEmerald
-      )
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
-      ) {
-        OutlinedTextField(
-          value = startHourText,
-          onValueChange = { if (it.length <= 2) startHourText = it },
-          label = { Text("ON Hr") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-          singleLine = true,
-          isError = validation.schedule.isStartHourError,
-          shape = RoundedCornerShape(Radius.md),
-          colors = aquaTextFieldColors(PearlEmerald),
-          modifier = Modifier.weight(1f)
-        )
-        OutlinedTextField(
-          value = startMinText,
-          onValueChange = { if (it.length <= 2) startMinText = it },
-          label = { Text("ON Min") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-          singleLine = true,
-          isError = validation.schedule.isStartMinuteError,
-          shape = RoundedCornerShape(Radius.md),
-          colors = aquaTextFieldColors(PearlEmerald),
-          modifier = Modifier.weight(1f)
-        )
-        OutlinedTextField(
-          value = endHourText,
-          onValueChange = { if (it.length <= 2) endHourText = it },
-          label = { Text("OFF Hr") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-          singleLine = true,
-          isError = validation.schedule.isEndHourError,
-          shape = RoundedCornerShape(Radius.md),
-          colors = aquaTextFieldColors(PearlEmerald),
-          modifier = Modifier.weight(1f)
-        )
-        OutlinedTextField(
-          value = endMinText,
-          onValueChange = { if (it.length <= 2) endMinText = it },
-          label = { Text("OFF Min") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-          singleLine = true,
-          isError = validation.schedule.isEndMinuteError,
-          shape = RoundedCornerShape(Radius.md),
-          colors = aquaTextFieldColors(PearlEmerald),
-          modifier = Modifier.weight(1f)
-        )
-      }
-      if (validation.schedule.errorMessage != null) {
-        Text(
-          text = validation.schedule.errorMessage,
-          style = AquaTextStyles.caption,
-          color = DropCheckerCoral
-        )
-      }
-
-      OutlinedTextField(
-        value = startingBpsText,
-        onValueChange = { startingBpsText = it },
-        label = { Text("Starting Bubble Rate (BPS)") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        singleLine = true,
-        isError = startingBpsText.isNotBlank() && !validation.isBpsValid,
-        shape = RoundedCornerShape(Radius.md),
-        colors = aquaTextFieldColors(PearlEmerald),
-        modifier = Modifier.fillMaxWidth()
-      )
-      if (validation.bpsErrorMessage != null) {
-        Text(
-          text = validation.bpsErrorMessage,
-          style = AquaTextStyles.caption,
-          color = DropCheckerCoral
-        )
-      } else if (!isEditSettingsMode && bottleStatus == BottleStatus.READY) {
-        Text(
-          text = "Optional now — you can dial this in when you activate on the tank.",
-          style = AquaTextStyles.caption,
-          color = InkSecondary
-        )
-      }
-
-      Spacer(modifier = Modifier.height(Spacing.xs))
-
-      // 5. Safety Alert Thresholds & Refill Shop Open Days (Upgrade #5)
-      AquaSectionHeader(title = "Safety Alerts & Shop Days")
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-      ) {
-        OutlinedTextField(
-          value = dangerThresholdText,
-          onValueChange = { dangerThresholdText = it },
-          label = { Text("Danger Cutoff (%)") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-          singleLine = true,
-          isError = dangerThresholdText.isNotBlank() && !validation.isDangerValid,
-          shape = RoundedCornerShape(Radius.md),
-          colors = aquaTextFieldColors(DropCheckerAmber),
-          modifier = Modifier.weight(1f)
-        )
-        OutlinedTextField(
-          value = leadTimeDaysText,
-          onValueChange = { leadTimeDaysText = it },
-          label = { Text("Alert Lead (Days)") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-          singleLine = true,
-          isError = leadTimeDaysText.isNotBlank() && !validation.isLeadValid,
-          shape = RoundedCornerShape(Radius.md),
-          colors = aquaTextFieldColors(DropCheckerAmber),
-          modifier = Modifier.weight(1f)
-        )
-      }
-
-      if (validation.dangerOrLeadErrorMessage != null) {
-        Text(
-          text = validation.dangerOrLeadErrorMessage,
-          style = AquaTextStyles.caption,
-          color = DropCheckerCoral
-        )
-      }
-
-      // 7-day Refill Shop Open Days Toggle Strip
-      Text(
-        text = "REFILL SHOP OPEN DAYS (SHIFTS ALERTS AHEAD OF CLOSED DAYS)",
-        style = AquaTextStyles.monoMicro,
-        color = InkTertiary
-      )
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
-      ) {
-        val dayLetters = listOf("M", "T", "W", "T", "F", "S", "S")
-        dayLetters.forEachIndexed { idx, letter ->
-          val bit = 1 shl idx
-          val isOpen = (shopDaysMask and bit) != 0
-          val chipShape = RoundedCornerShape(Radius.sm)
-          Box(
-            modifier = Modifier
-              .weight(1f)
-              .clip(chipShape)
-              .background(if (isOpen) PearlEmerald.copy(alpha = AlphaTokens.mediumTint) else GlassWell)
-              .border(
-                StrokeTokens.hairline,
-                if (isOpen) PearlEmerald.copy(alpha = AlphaTokens.rimMedium) else StarphireRimSubtle,
-                chipShape
-              )
-              .clickable {
-                val toggled = shopDaysMask xor bit
-                // Keep at least 1 open day selected
-                if (toggled != 0) shopDaysMask = toggled
-              }
-              .padding(vertical = Spacing.sm),
-            contentAlignment = Alignment.Center
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
           ) {
-            Text(
-              text = letter,
-              style = AquaTextStyles.monoCaption,
-              fontWeight = if (isOpen) FontWeight.Bold else FontWeight.Normal,
-              color = if (isOpen) PearlEmerald else InkTertiary
+            FilterChip(
+              selected = fluidType == FluidType.WATER,
+              onClick = { fluidType = FluidType.WATER },
+              label = { Text("Water", style = AquaTextStyles.caption) },
+              colors = aquaChipColors(PearlEmerald),
+              modifier = Modifier.weight(1f)
             )
+            FilterChip(
+              selected = fluidType == FluidType.MINERAL_OIL,
+              onClick = { fluidType = FluidType.MINERAL_OIL },
+              label = { Text("Mineral Oil", style = AquaTextStyles.caption) },
+              colors = aquaChipColors(PearlEmerald),
+              modifier = Modifier.weight(1f)
+            )
+          }
+
+          // Elevation
+          AquaSectionHeader(
+            title = "Elevation",
+            trailingLabel = String.format(Locale.US, "%.1f kPa", calculatedAtmPressureKpa),
+            trailingColor = StarphireCyan,
+            infoTitle = "Why Elevation Matters",
+            infoMessage = "Air pressure is lower at higher altitudes (e.g. 1,700 m vs sea level 0 m).\n\nSetting your approximate elevation improves the starting estimate before your first scale check-in."
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            OutlinedTextField(
+              value = elevationText,
+              onValueChange = { elevationText = it },
+              label = { Text("Altitude") },
+              placeholder = { Text("0") },
+              suffix = { AquaUnitSuffix("m") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              singleLine = true,
+              isError = elevationText.isNotBlank() && !validation.isElevationValid,
+              shape = RoundedCornerShape(Radius.md),
+              colors = aquaTextFieldColors(StarphireCyan),
+              modifier = Modifier.weight(1f)
+            )
+
+            FilledTonalButton(
+              onClick = { elevationText = "0" },
+              shape = RoundedCornerShape(Radius.md),
+              colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = GlassWell,
+                contentColor = StarphireCyan
+              )
+            ) {
+              Text("0 m", style = AquaTextStyles.monoCaption)
+            }
+
+            FilledTonalButton(
+              onClick = { elevationText = "1700" },
+              shape = RoundedCornerShape(Radius.md),
+              colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = GlassWell,
+                contentColor = StarphireCyan
+              )
+            ) {
+              Text("1700 m", style = AquaTextStyles.monoCaption)
+            }
+          }
+          if (validation.elevationErrorMessage != null) {
+            Text(text = validation.elevationErrorMessage, style = AquaTextStyles.caption, color = DropCheckerCoral)
+          }
+
+          // Alerts & Shop Days
+          AquaSectionHeader(
+            title = "Alerts & Refill Shop",
+            infoTitle = "Safety Alerts & Shop Days",
+            infoMessage = "• Safety Floor (%): Reserve level where you should refill before end-of-tank dump risk.\n\n" +
+              "• Alert Lead (days): How many days before the floor you want a warning.\n\n" +
+              "• Shop Open Days: Shifts refill alerts ahead of closed days (like weekends)."
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+          ) {
+            OutlinedTextField(
+              value = dangerThresholdText,
+              onValueChange = { dangerThresholdText = it },
+              label = { Text("Safety Floor") },
+              placeholder = { Text("10") },
+              suffix = { AquaUnitSuffix("%") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              singleLine = true,
+              isError = dangerThresholdText.isNotBlank() && !validation.isDangerValid,
+              shape = RoundedCornerShape(Radius.md),
+              colors = aquaTextFieldColors(DropCheckerAmber),
+              modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+              value = leadTimeDaysText,
+              onValueChange = { leadTimeDaysText = it },
+              label = { Text("Alert Lead") },
+              placeholder = { Text("5") },
+              suffix = { AquaUnitSuffix("d") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+              singleLine = true,
+              isError = leadTimeDaysText.isNotBlank() && !validation.isLeadValid,
+              shape = RoundedCornerShape(Radius.md),
+              colors = aquaTextFieldColors(DropCheckerAmber),
+              modifier = Modifier.weight(1f)
+            )
+          }
+          if (validation.dangerOrLeadErrorMessage != null) {
+            Text(text = validation.dangerOrLeadErrorMessage, style = AquaTextStyles.caption, color = DropCheckerCoral)
+          }
+
+          Text(
+            text = "SHOP OPEN DAYS",
+            style = AquaTextStyles.monoMicro,
+            color = InkTertiary
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+          ) {
+            val dayLetters = listOf("M", "T", "W", "T", "F", "S", "S")
+            dayLetters.forEachIndexed { idx, letter ->
+              val bit = 1 shl idx
+              val isOpen = (shopDaysMask and bit) != 0
+              val chipShape = RoundedCornerShape(Radius.sm)
+              Box(
+                modifier = Modifier
+                  .weight(1f)
+                  .clip(chipShape)
+                  .background(if (isOpen) PearlEmerald.copy(alpha = AlphaTokens.mediumTint) else GlassWell)
+                  .border(
+                    StrokeTokens.hairline,
+                    if (isOpen) PearlEmerald.copy(alpha = AlphaTokens.rimMedium) else StarphireRimSubtle,
+                    chipShape
+                  )
+                  .clickable {
+                    val toggled = shopDaysMask xor bit
+                    if (toggled != 0) shopDaysMask = toggled
+                  }
+                  .padding(vertical = Spacing.sm),
+                contentAlignment = Alignment.Center
+              ) {
+                Text(
+                  text = letter,
+                  style = AquaTextStyles.monoCaption,
+                  fontWeight = if (isOpen) FontWeight.Bold else FontWeight.Normal,
+                  color = if (isOpen) PearlEmerald else InkTertiary
+                )
+              }
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+          ) {
+            OutlinedTextField(
+              value = shopNameText,
+              onValueChange = { shopNameText = it },
+              label = { Text("Refill Shop") },
+              placeholder = { Text("Optional") },
+              singleLine = true,
+              shape = RoundedCornerShape(Radius.md),
+              colors = aquaTextFieldColors(DropCheckerAmber),
+              modifier = Modifier.weight(1.3f)
+            )
+            OutlinedTextField(
+              value = refillCostText,
+              onValueChange = { refillCostText = it },
+              label = { Text("Cost") },
+              placeholder = { Text("150") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              singleLine = true,
+              isError = !validation.isCostValid,
+              shape = RoundedCornerShape(Radius.md),
+              colors = aquaTextFieldColors(StarphireCyan),
+              modifier = Modifier.weight(1f)
+            )
+          }
+          if (validation.costErrorMessage != null) {
+            Text(text = validation.costErrorMessage, style = AquaTextStyles.caption, color = DropCheckerCoral)
           }
         }
       }
 
-      OutlinedTextField(
-        value = shopNameText,
-        onValueChange = { shopNameText = it },
-        label = { Text("Local Refill Shop / Notes (Optional)") },
-        placeholder = { Text("e.g. Fire Safety Depot • Mon–Fri 8–4") },
-        singleLine = true,
-        shape = RoundedCornerShape(Radius.md),
-        colors = aquaTextFieldColors(DropCheckerAmber),
-        modifier = Modifier.fillMaxWidth()
-      )
-
-      // 6. Reconnect Leak-Prevention Checklist (on active New Refill only — Upgrade #5)
-      if (!isEditSettingsMode && !isAddBottleMode && bottleStatus == BottleStatus.ACTIVE) {
-        Spacer(modifier = Modifier.height(Spacing.xs))
+      // Compact Reconnect Checklist (only on active New Refill)
+      if (!isEditSettingsMode && !isAddBottleMode && currentConfig != null && bottleStatus == BottleStatus.ACTIVE) {
         GlassInsetWell(
           modifier = Modifier.fillMaxWidth(),
           borderColor = StarphireCyan.copy(alpha = AlphaTokens.rimSoft),
           contentPadding = PaddingValues(Spacing.md)
         ) {
-          Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-            Text(
-              text = "RECONNECT LEAK-CHECK LIST",
-              style = AquaTextStyles.monoMicro,
-              color = StarphireCyan
-            )
-            ChecklistRow("Fresh nylon/PTFE washer seated in regulator nut", checkWasher) { checkWasher = it }
-            ChecklistRow("Regulator nut tightened snugly with wrench", checkNutTight) { checkNutTight = it }
-            ChecklistRow("Soapy-water spray test showed zero bubbles", checkSoapTest) { checkSoapTest = it }
+          Column(verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
+            Text(text = "RECONNECT CHECK", style = AquaTextStyles.monoMicro, color = StarphireCyan)
+            ChecklistRow("Fresh washer seated", checkWasher) { checkWasher = it }
+            ChecklistRow("Regulator nut tight", checkNutTight) { checkNutTight = it }
+            ChecklistRow("Soap leak test clear", checkSoapTest) { checkSoapTest = it }
           }
         }
       }
 
-      Spacer(modifier = Modifier.height(Spacing.sm))
+      Spacer(modifier = Modifier.height(Spacing.xs))
     }
 
     Spacer(modifier = Modifier.height(Spacing.md))
@@ -844,7 +776,7 @@ fun InitialCylinderSetupDialog(
       val dangerPct = validation.dangerPercent
       val leadDays = validation.leadDays
       if (validation.isValid && tare != null && gross != null && pressure != null && bps != null && dangerPct != null && leadDays != null) {
-        val cleanName = cylinderNameText.trim().ifBlank { "Primary CO2 Cylinder" }
+        val cleanName = cylinderNameText.trim().ifBlank { "Main Tank" }
         CylinderConfig(
           id = if (isAddBottleMode) 0L else (currentConfig?.id ?: 1L),
           cylinderName = cleanName,
@@ -884,7 +816,6 @@ fun InitialCylinderSetupDialog(
       }
     }
 
-    // Sticky Footer Action Bar
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
@@ -901,7 +832,7 @@ fun InitialCylinderSetupDialog(
       Button(
         onClick = { buildConfig()?.let(onConfirm) },
         enabled = isValid,
-        modifier = Modifier.weight(1.5f),
+        modifier = Modifier.weight(1.4f),
         shape = RoundedCornerShape(Radius.md),
         colors = ButtonDefaults.buttonColors(
           containerColor = PearlEmerald,
@@ -912,10 +843,10 @@ fun InitialCylinderSetupDialog(
       ) {
         Text(
           text = when {
-            isAddBottleMode -> "Add Bottle"
-            isEditSettingsMode -> "Save Settings"
-            bottleStatus == BottleStatus.READY -> "Save (Activate Later)"
-            else -> "Initialize Cylinder"
+            isAddBottleMode -> "Add"
+            isEditSettingsMode -> "Save"
+            bottleStatus == BottleStatus.READY -> "Save"
+            else -> "Start Tracking"
           },
           style = AquaTextStyles.bodySm,
           fontWeight = FontWeight.Bold

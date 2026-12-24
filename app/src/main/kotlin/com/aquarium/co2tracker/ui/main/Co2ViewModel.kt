@@ -255,7 +255,8 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
 
   fun updateCylinderSettings(updatedConfig: CylinderConfig) {
     viewModelScope.launch {
-      val existing = repository.getConfig()
+      val existing = repository.getAllConfigs().firstOrNull { it.id == updatedConfig.id }
+        ?: repository.getConfig()
       val preservedConfig = if (existing != null) {
         updatedConfig.copy(
           id = existing.id,
@@ -271,7 +272,7 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
       if (!preservedConfig.isConfigured) return@launch
       repository.saveConfig(preservedConfig)
       syncFullState(
-        infoMessage = "Cylinder settings updated (history preserved)",
+        infoMessage = "Cylinder settings updated",
         closeDialogs = { it.copy(showSetupDialog = false) }
       )
     }
@@ -386,7 +387,10 @@ class Co2ViewModel(application: Application) : AndroidViewModel(application) {
         Co2AlarmScheduler.dismissNotificationsForCylinder(getApplication(), cylinderId)
       }
       repository.deleteCylinder(cylinderId)
-      syncFullState(infoMessage = "Bottle removed from fleet")
+      syncFullState(
+        infoMessage = "Cylinder deleted",
+        closeDialogs = { it.copy(showBottleFleetSheet = false) }
+      )
     }
   }
 

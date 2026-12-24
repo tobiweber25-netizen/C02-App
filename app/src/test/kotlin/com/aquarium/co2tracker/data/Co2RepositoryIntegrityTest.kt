@@ -252,11 +252,12 @@ class Co2RepositoryIntegrityTest {
     repo.selectCylinder(9999L)
     assertEquals(1, repo.getAllConfigs().count { it.isSelected })
 
-    // Deleting spare succeeds; deleting the LAST remaining bottle is blocked
+    // Deleting spare succeeds; deleting the LAST remaining bottle clears the fleet cleanly
     repo.deleteCylinder(spareAfter.id)
     assertEquals(1, repo.getAllConfigs().size)
-    repo.deleteCylinder(primary.config.id)
-    assertEquals("Must not delete last remaining bottle", 1, repo.getAllConfigs().size)
+    val afterLastDelete = repo.deleteCylinder(primary.config.id)
+    assertNull("Projection should be null after deleting last remaining cylinder", afterLastDelete)
+    assertTrue("Fleet should be empty after deleting last remaining cylinder", repo.getAllConfigs().isEmpty())
 
     // Delete archive entry works
     repo.deleteArchiveEntry(archive.first().id)
