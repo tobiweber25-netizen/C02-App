@@ -7,7 +7,6 @@ import androidx.compose.ui.unit.sp
 
 object Spacing {
   val none: Dp = 0.dp
-  val hairline: Dp = 1.dp
   val xxs: Dp = 2.dp
   val xs: Dp = 4.dp
   val sm: Dp = 8.dp
@@ -16,12 +15,10 @@ object Spacing {
   val lg: Dp = 20.dp
   val xl: Dp = 24.dp
   val xxl: Dp = 32.dp
-  val xxxl: Dp = 40.dp
   val screenPadding: Dp = 20.dp
   val cardPadding: Dp = 18.dp
   val sheetPadding: Dp = 22.dp
   val screenBottomClearance: Dp = 28.dp
-  val dockClearance: Dp = 104.dp
 }
 
 object Radius {
@@ -39,7 +36,6 @@ object StrokeTokens {
   val medium: Dp = 1.5.dp
   val icon: Dp = 1.75.dp
   val bold: Dp = 2.dp
-  val trackThick: Dp = 6.dp
   val timelineTrack: Dp = 8.dp
 }
 
@@ -52,6 +48,7 @@ object IconSize {
   val badge: Dp = 40.dp
   val emblem: Dp = 30.dp
   val headerButton: Dp = 40.dp
+  val minTouchTarget: Dp = 44.dp
   val statusDot: Dp = 7.dp
   val dropCheckerWidth: Dp = 22.dp
   val dropCheckerHeight: Dp = 28.dp
@@ -64,9 +61,6 @@ object VesselTokens {
   val miniBubbleTubeHeight: Dp = 86.dp
   val photoperiodBarHeight: Dp = 36.dp
   val horizonBarHeight: Dp = 10.dp
-  val dockHeight: Dp = 64.dp
-  val dockHorizontalInset: Dp = 20.dp
-  val dockBottomInset: Dp = 14.dp
   val sheetHandleWidth: Dp = 40.dp
   val sheetHandleHeight: Dp = 4.dp
   val releaseNotesMaxHeight: Dp = 160.dp
@@ -77,7 +71,6 @@ object VesselTokens {
 object AlphaTokens {
   val subtleTint: Float = 0.10f
   val mediumTint: Float = 0.16f
-  val strongTint: Float = 0.24f
   val rimSoft: Float = 0.28f
   val rimMedium: Float = 0.55f
   val rimBright: Float = 0.85f
@@ -88,16 +81,7 @@ object AlphaTokens {
   val liquidTop: Float = 0.32f
   val liquidMid: Float = 0.22f
   val liquidDeep: Float = 0.50f
-  val wellOverlay: Float = 0.86f
   val pressScale: Float = 0.985f
-}
-
-object Elevation {
-  val none: Dp = 0.dp
-  val sm: Dp = 2.dp
-  val md: Dp = 6.dp
-  val lg: Dp = 14.dp
-  val dock: Dp = 18.dp
 }
 
 object FontSizeTokens {
@@ -108,7 +92,6 @@ object FontSizeTokens {
   val titleSm: TextUnit = 17.sp
   val title: TextUnit = 21.sp
   val displaySm: TextUnit = 26.sp
-  val display: TextUnit = 36.sp
   val heroNumeral: TextUnit = 56.sp
 }
 

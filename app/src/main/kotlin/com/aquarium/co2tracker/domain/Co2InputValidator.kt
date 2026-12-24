@@ -371,7 +371,7 @@ object Co2InputValidator {
       val msg = if (includeRegulatorWeight) {
         "Scale reading exceeds full gross weight (${fullGrossGrams.roundToInt()}g)."
       } else {
-        "Scale reading exceeds full gross weight (${fullGrossGrams.roundToInt()}g). If the regulator is attached, turn on 'Weighed with regulator attached' in Edit Settings."
+        "Scale reading exceeds full gross weight (${fullGrossGrams.roundToInt()}g). If the regulator is attached, turn on 'Include regulator weight' in Edit Cylinder."
       }
       return ScaleValidationResult(
         isValid = false,

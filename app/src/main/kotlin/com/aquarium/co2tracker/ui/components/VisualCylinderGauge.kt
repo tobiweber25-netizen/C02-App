@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import com.aquarium.co2tracker.domain.BottleStatus
 import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.CylinderProjection
@@ -174,37 +175,40 @@ fun VisualCylinderGauge(
       val tankBottomY = h * 0.78f
       val tankTopY = h * 0.14f
       val tankSpan = tankBottomY - tankTopY
+      val isVisuallyEmpty = projection.isEmpty || projection.config.bottleStatus == BottleStatus.NEEDS_REFILL
       val surfaceBaseY = tankBottomY - (tankSpan * animatedFill.coerceIn(0.03f, 0.98f))
       val waveAmp = if (isDosingNow) h * 0.014f else h * 0.008f
 
-      val liquidPath = Path().apply {
-        moveTo(0f, h)
-        lineTo(0f, surfaceBaseY)
-        val steps = 36
-        for (i in 0..steps) {
-          val fraction = i / steps.toFloat()
-          val x = fraction * w
-          val waveY = surfaceBaseY +
-            sin(fraction * 2.0 * PI + wavePhase).toFloat() * waveAmp +
-            sin(fraction * 4.0 * PI - wavePhase * 2.0f).toFloat() * (waveAmp * 0.45f)
-          lineTo(x, waveY)
+      if (!isVisuallyEmpty) {
+        val liquidPath = Path().apply {
+          moveTo(0f, h)
+          lineTo(0f, surfaceBaseY)
+          val steps = 36
+          for (i in 0..steps) {
+            val fraction = i / steps.toFloat()
+            val x = fraction * w
+            val waveY = surfaceBaseY +
+              sin(fraction * 2.0 * PI + wavePhase).toFloat() * waveAmp +
+              sin(fraction * 4.0 * PI - wavePhase * 2.0f).toFloat() * (waveAmp * 0.45f)
+            lineTo(x, waveY)
+          }
+          lineTo(w, h)
+          close()
         }
-        lineTo(w, h)
-        close()
-      }
 
-      drawPath(
-        path = liquidPath,
-        brush = Brush.verticalGradient(
-          colorStops = arrayOf(
-            0.0f to liquidBright.copy(alpha = AlphaTokens.liquidTop),
-            0.35f to liquidBright.copy(alpha = AlphaTokens.liquidMid),
-            1.0f to liquidDeep.copy(alpha = AlphaTokens.liquidDeep)
-          ),
-          startY = surfaceBaseY,
-          endY = h
+        drawPath(
+          path = liquidPath,
+          brush = Brush.verticalGradient(
+            colorStops = arrayOf(
+              0.0f to liquidBright.copy(alpha = AlphaTokens.liquidTop),
+              0.35f to liquidBright.copy(alpha = AlphaTokens.liquidMid),
+              1.0f to liquidDeep.copy(alpha = AlphaTokens.liquidDeep)
+            ),
+            startY = surfaceBaseY,
+            endY = h
+          )
         )
-      )
+      }
 
       // Subtle dark contrast vignette behind left hero numerals for guaranteed AAA legibility
       drawCircle(
@@ -221,28 +225,30 @@ fun VisualCylinderGauge(
       )
 
       // Luminous meniscus hairline along the top wave
-      val meniscusPath = Path().apply {
-        val steps = 36
-        for (i in 0..steps) {
-          val fraction = i / steps.toFloat()
-          val x = fraction * w
-          val waveY = surfaceBaseY +
-            sin(fraction * 2.0 * PI + wavePhase).toFloat() * waveAmp +
-            sin(fraction * 4.0 * PI - wavePhase * 2.0f).toFloat() * (waveAmp * 0.45f)
-          if (i == 0) moveTo(x, waveY) else lineTo(x, waveY)
+      if (!isVisuallyEmpty) {
+        val meniscusPath = Path().apply {
+          val steps = 36
+          for (i in 0..steps) {
+            val fraction = i / steps.toFloat()
+            val x = fraction * w
+            val waveY = surfaceBaseY +
+              sin(fraction * 2.0 * PI + wavePhase).toFloat() * waveAmp +
+              sin(fraction * 4.0 * PI - wavePhase * 2.0f).toFloat() * (waveAmp * 0.45f)
+            if (i == 0) moveTo(x, waveY) else lineTo(x, waveY)
+          }
         }
+        drawPath(
+          path = meniscusPath,
+          brush = Brush.horizontalGradient(
+            listOf(
+              statusAccent.copy(alpha = 0.25f),
+              PearlMintGlow.copy(alpha = 0.78f),
+              statusAccent.copy(alpha = 0.30f)
+            )
+          ),
+          style = Stroke(width = StrokeTokens.medium.toPx(), cap = StrokeCap.Round)
+        )
       }
-      drawPath(
-        path = meniscusPath,
-        brush = Brush.horizontalGradient(
-          listOf(
-            statusAccent.copy(alpha = 0.25f),
-            PearlMintGlow.copy(alpha = 0.78f),
-            statusAccent.copy(alpha = 0.30f)
-          )
-        ),
-        style = Stroke(width = StrokeTokens.medium.toPx(), cap = StrokeCap.Round)
-      )
 
       // 3. Delicate ghosted Vallisneria / aquascape stem silhouettes along vessel floor
       val frondBaseColor = VesselSilhouetteFrond.copy(alpha = AlphaTokens.frondGhost)
@@ -271,7 +277,11 @@ fun VisualCylinderGauge(
 
       // 4. Rising CO2 Micro-Bubbles ("Pearling Stream") inside the fluid volume
       val liquidHeight = (tankBottomY - surfaceBaseY).coerceAtLeast(h * 0.10f)
-      val visibleBubbles = if (isDosingNow) VesselBubbleSeeds.size else 6
+      val visibleBubbles = when {
+        isVisuallyEmpty -> 0
+        isDosingNow -> VesselBubbleSeeds.size
+        else -> 6
+      }
       for (i in 0 until visibleBubbles) {
         val seed = VesselBubbleSeeds[i]
         val localProgress = (bubbleProgress * seed.cyclesPerLoop + seed.phaseOffset) % 1f
@@ -496,14 +506,20 @@ private fun HeroFootMetric(
     Text(
       text = label,
       style = AquaTextStyles.monoMicro,
-      color = InkTertiary
+      color = InkTertiary,
+      maxLines = 1,
+      softWrap = false,
+      overflow = TextOverflow.Ellipsis
     )
     Spacer(modifier = Modifier.height(Spacing.xxs))
     Text(
       text = value,
       style = AquaTextStyles.monoBody,
       fontWeight = FontWeight.SemiBold,
-      color = valueColor
+      color = valueColor,
+      maxLines = 1,
+      softWrap = false,
+      overflow = TextOverflow.Ellipsis
     )
   }
 }

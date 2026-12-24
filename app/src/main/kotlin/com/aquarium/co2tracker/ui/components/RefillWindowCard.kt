@@ -10,6 +10,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -18,6 +19,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import com.aquarium.co2tracker.domain.BottleStatus
 import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.CylinderProjection
@@ -42,7 +44,7 @@ fun RefillWindowCard(
   onSwapInClick: (() -> Unit)? = null,
   onMarkRefilledClick: (() -> Unit)? = null
 ) {
-  val shortDate = SimpleDateFormat("dd MMM", Locale.getDefault())
+  val shortDate = remember { SimpleDateFormat("dd MMM", Locale.getDefault()) }
   val alertDateStr = shortDate.format(Date(projection.alertTimestampMillis))
   val cutoffDateStr = shortDate.format(Date(projection.depletionTimestampMillis))
   val emptyDateStr = shortDate.format(Date(projection.emptyTimestampMillis))
@@ -126,6 +128,8 @@ fun RefillWindowCard(
         text = state.headline,
         style = AquaTextStyles.cardTitle,
         color = InkPrimary,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f)
       )
 
@@ -250,14 +254,16 @@ fun RefillWindowCard(
           topLeft = Offset(warnStart, 0f),
           size = Size(warnWidth, barH)
         )
-        val fillW = (size.width * currentFraction).coerceAtLeast(barH)
-        drawRoundRect(
-          brush = Brush.horizontalGradient(
-            colors = listOf(state.accent.copy(alpha = 0.65f), state.accent)
-          ),
-          size = Size(fillW.coerceAtMost(size.width), barH),
-          cornerRadius = barRadius
-        )
+        if (currentFraction > 0.001f) {
+          val fillW = (size.width * currentFraction).coerceAtLeast(barH)
+          drawRoundRect(
+            brush = Brush.horizontalGradient(
+              colors = listOf(state.accent.copy(alpha = 0.65f), state.accent)
+            ),
+            size = Size(fillW.coerceAtMost(size.width), barH),
+            cornerRadius = barRadius
+          )
+        }
         val alertX = size.width * alertFraction
         drawLine(
           color = DropCheckerAmber,
@@ -368,14 +374,20 @@ private fun HorizonDateColumn(
     Text(
       text = label,
       style = AquaTextStyles.monoMicro,
-      color = InkTertiary
+      color = InkTertiary,
+      maxLines = 1,
+      softWrap = false,
+      overflow = TextOverflow.Ellipsis
     )
     Spacer(modifier = Modifier.height(Spacing.xxs))
     Text(
       text = value,
       style = AquaTextStyles.monoBody,
       fontWeight = FontWeight.SemiBold,
-      color = valueColor
+      color = valueColor,
+      maxLines = 1,
+      softWrap = false,
+      overflow = TextOverflow.Ellipsis
     )
   }
 }

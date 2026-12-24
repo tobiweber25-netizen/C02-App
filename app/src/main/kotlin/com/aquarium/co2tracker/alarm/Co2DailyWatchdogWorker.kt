@@ -18,7 +18,7 @@ class Co2DailyWatchdogWorker(
     return try {
       val repository = Co2Repository(applicationContext)
       val allProjections = repository.getAllProjections()
-      Co2AlarmScheduler.evaluateAndNotifyAllActive(applicationContext, allProjections)
+      Co2AlarmScheduler.evaluateAndNotifyAllActive(applicationContext, allProjections, updateWidgets = false)
       Co2WidgetProvider.refreshAllWidgetsNow(applicationContext)
       Result.success()
     } catch (_: Exception) {

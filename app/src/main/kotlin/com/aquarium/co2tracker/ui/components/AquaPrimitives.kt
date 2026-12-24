@@ -44,11 +44,9 @@ enum class AquaIconType {
   DOWNTIME_PAUSE,
   SCALE_BALANCE,
   CYLINDER_REFILL,
-  TAB_VESSEL,
   TAB_LEDGER,
   TAB_SETTINGS,
   OTA_UPDATE,
-  ALERT_BELL,
   TRASH,
   CHECK_SHIELD,
   WARNING,
@@ -563,28 +561,6 @@ fun AquaIcon(
         drawLine(tint.copy(alpha = 0.6f), Offset(w * 0.36f, h * 0.58f), Offset(w * 0.64f, h * 0.58f), fineStroke.width, StrokeCap.Round)
       }
 
-      AquaIconType.TAB_VESSEL -> {
-        // Rimless aquarium glass vessel with gentle water wave inside
-        val tankPath = Path().apply {
-          moveTo(w * 0.14f, h * 0.22f)
-          lineTo(w * 0.14f, h * 0.78f)
-          quadraticTo(w * 0.14f, h * 0.86f, w * 0.22f, h * 0.86f)
-          lineTo(w * 0.78f, h * 0.86f)
-          quadraticTo(w * 0.86f, h * 0.86f, w * 0.86f, h * 0.78f)
-          lineTo(w * 0.86f, h * 0.22f)
-        }
-        drawPath(tankPath, color = tint, style = stroke)
-        // Water level wave
-        val wavePath = Path().apply {
-          moveTo(w * 0.22f, h * 0.48f)
-          quadraticTo(w * 0.38f, h * 0.40f, w * 0.52f, h * 0.48f)
-          quadraticTo(w * 0.66f, h * 0.56f, w * 0.78f, h * 0.48f)
-        }
-        drawPath(wavePath, color = tint, style = stroke)
-        drawCircle(color = tint, radius = w * 0.055f, center = Offset(w * 0.44f, h * 0.68f))
-        drawCircle(color = tint.copy(alpha = 0.75f), radius = w * 0.04f, center = Offset(w * 0.62f, h * 0.62f))
-      }
-
       AquaIconType.TAB_LEDGER -> {
         // Vertical timeline nodes & lines
         drawLine(tint.copy(alpha = 0.45f), Offset(w * 0.24f, h * 0.20f), Offset(w * 0.24f, h * 0.80f), fineStroke.width, StrokeCap.Round)
@@ -625,19 +601,6 @@ fun AquaIcon(
           lineTo(w * 0.63f, h * 0.46f)
         }
         drawPath(arrowPath, color = tint, style = stroke)
-      }
-
-      AquaIconType.ALERT_BELL -> {
-        val bellPath = Path().apply {
-          moveTo(w * 0.24f, h * 0.68f)
-          lineTo(w * 0.76f, h * 0.68f)
-          cubicTo(w * 0.72f, h * 0.60f, w * 0.72f, h * 0.38f, w * 0.66f, h * 0.28f)
-          cubicTo(w * 0.60f, h * 0.18f, w * 0.40f, h * 0.18f, w * 0.34f, h * 0.28f)
-          cubicTo(w * 0.28f, h * 0.38f, w * 0.28f, h * 0.60f, w * 0.24f, h * 0.68f)
-          close()
-        }
-        drawPath(bellPath, color = tint, style = stroke)
-        drawLine(tint, Offset(w * 0.42f, h * 0.80f), Offset(w * 0.58f, h * 0.80f), stroke.width, StrokeCap.Round)
       }
 
       AquaIconType.TRASH -> {

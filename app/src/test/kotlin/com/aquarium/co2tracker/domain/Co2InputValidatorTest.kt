@@ -129,7 +129,7 @@ class Co2InputValidatorTest {
     assertFalse(grossBelowBase.isValid)
     assertFalse(grossBelowBase.isGrossValid)
     assertTrue(grossBelowBase.grossErrorMessage!!.contains("empty bottle + regulator"))
-    assertTrue(grossBelowBase.grossErrorMessage!!.contains("3950g"))
+    assertTrue(grossBelowBase.grossErrorMessage.contains("3950g"))
 
     // Valid regulator-attached setup
     val regValid = Co2InputValidator.validateSetupInputs(
@@ -217,10 +217,10 @@ class Co2InputValidatorTest {
     assertEquals(4750.5, valid.weightGrams!!, 1e-6)
     assertNull(valid.message)
 
-    // Above gross on bare bottle mentions Edit Settings regulator toggle
+    // Above gross on bare bottle mentions Edit Cylinder regulator toggle
     val aboveGrossBare = Co2InputValidator.validateScaleCheckInInput("5100", 3350.0, 4850.0, includeRegulatorWeight = false)
     assertFalse(aboveGrossBare.isValid)
-    assertTrue(aboveGrossBare.message!!.contains("Weighed with regulator attached"))
+    assertTrue(aboveGrossBare.message!!.contains("Include regulator weight"))
   }
 
   @Test

@@ -73,9 +73,6 @@ fun MainScreen(
   var updateDownloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
   var showUpdateDialog by remember { mutableStateOf(false) }
   var downloadedApkFile by remember { mutableStateOf<java.io.File?>(null) }
-  var isEditSettingsMode by remember { mutableStateOf(false) }
-  var isAddBottleMode by remember { mutableStateOf(false) }
-  var editingCylinderId by remember { mutableStateOf<Long?>(null) }
   var resumeTick by remember { mutableIntStateOf(0) }
   var liveMinuteOfDay by remember { mutableIntStateOf(currentLocalMinuteOfDay()) }
 
@@ -137,6 +134,8 @@ fun MainScreen(
 
   LaunchedEffect(widgetLaunchRequest?.token) {
     if (widgetLaunchRequest != null) {
+      showUpdateDialog = false
+      updateDownloadState = UpdateDownloadState.Idle
       viewModel.openActiveCylinderFromWidget(widgetLaunchRequest.targetCylinderId)
     }
   }
@@ -155,26 +154,23 @@ fun MainScreen(
     onTriggerUpdateCheck = { triggerUpdateCheck() },
     onShowBpsSheet = { viewModel.showBpsDialog(true) },
     onShowScheduleSheet = { viewModel.showScheduleDialog(true) },
-    onShowDowntimeSheet = { viewModel.showDowntimeDialog(true) },
-    onShowScaleSheet = { viewModel.showScaleCalibrationDialog(true) },
-    onShowSetupSheet = {
-      isEditSettingsMode = false
-      isAddBottleMode = false
-      editingCylinderId = null
-      viewModel.showSetupDialog(true)
+    onShowDowntimeSheet = {
+      if (uiState.projection?.config?.bottleStatus == BottleStatus.ACTIVE) {
+        viewModel.showDowntimeDialog(true)
+      } else {
+        viewModel.showInfoMessage("Activate this cylinder first to log downtime")
+      }
     },
-    onShowEditSettingsSheet = {
-      isEditSettingsMode = true
-      isAddBottleMode = false
-      editingCylinderId = uiState.projection?.config?.id
-      viewModel.showSetupDialog(true)
+    onShowScaleSheet = {
+      if (uiState.projection?.config?.bottleStatus == BottleStatus.ACTIVE) {
+        viewModel.showScaleCalibrationDialog(true)
+      } else {
+        viewModel.showInfoMessage("Activate this cylinder first to log a scale check-in")
+      }
     },
-    onShowAddBottleSheet = {
-      isEditSettingsMode = false
-      isAddBottleMode = true
-      editingCylinderId = null
-      viewModel.showSetupDialog(true)
-    },
+    onShowSetupSheet = { viewModel.openNewOrRefillDialog() },
+    onShowEditSettingsSheet = { viewModel.openEditCylinderDialog() },
+    onShowAddBottleSheet = { viewModel.openAddBottleDialog() },
     onSelectCylinder = viewModel::selectCylinder,
     onDeleteCylinder = viewModel::deleteCylinder,
     onSwapInSpare = { spareId -> viewModel.swapToSpareBottle(spareId, carryCalibration = true) },
@@ -234,24 +230,12 @@ fun MainScreen(
       onSwapInSpare = { spareId, carry -> viewModel.swapToSpareBottle(spareId, carry) },
       onMarkSpareRefilled = { viewModel.markSpareRefilled(it) },
       onDeleteCylinder = { viewModel.deleteCylinder(it) },
-      onAddNewBottle = {
-        viewModel.showBottleFleetSheet(false)
-        isEditSettingsMode = false
-        isAddBottleMode = true
-        editingCylinderId = null
-        viewModel.showSetupDialog(true)
-      },
+      onAddNewBottle = { viewModel.openAddBottleDialog() },
       onActivateReady = { id ->
         viewModel.showBottleFleetSheet(false)
         viewModel.showActivateDialog(id)
       },
-      onEditCylinder = { id ->
-        viewModel.showBottleFleetSheet(false)
-        isEditSettingsMode = true
-        isAddBottleMode = false
-        editingCylinderId = id
-        viewModel.showSetupDialog(true)
-      }
+      onEditCylinder = { id -> viewModel.openEditCylinderDialog(id) }
     )
   }
 
@@ -273,16 +257,20 @@ fun MainScreen(
   }
 
   if (uiState.showSetupDialog) {
-    val editTargetProjection = editingCylinderId?.let { id ->
+    val editTargetProjection = uiState.editingCylinderId?.let { id ->
       uiState.allCylinders.firstOrNull { it.config.id == id }
     } ?: uiState.projection
-    val editMode = isEditSettingsMode && editTargetProjection != null && !isAddBottleMode
-    val addMode = isAddBottleMode
+    val editMode = uiState.setupDialogMode == SetupDialogMode.EDIT_SETTINGS && editTargetProjection != null
+    val addMode = uiState.setupDialogMode == SetupDialogMode.ADD_BOTTLE
     val prevCalibrated = uiState.projection
       ?.takeIf { it.isScaleCalibrated && !it.possibleLeakDetected }
       ?.activeGramsPerBubble
     val dialogConfig = when {
-      editMode -> editTargetProjection.config
+      editMode -> editTargetProjection.config.copy(
+        startingBps = editTargetProjection.currentBps,
+        solenoidStartMinutes = editTargetProjection.currentStartMinutes,
+        solenoidEndMinutes = editTargetProjection.currentEndMinutes
+      )
       !addMode && projection != null -> projection.config.copy(
         startingBps = projection.currentBps,
         solenoidStartMinutes = projection.currentStartMinutes,
@@ -295,31 +283,13 @@ fun MainScreen(
       isEditSettingsMode = editMode,
       isAddBottleMode = addMode,
       previousCalibratedCoeff = prevCalibrated,
-      onDismiss = {
-        isAddBottleMode = false
-        editingCylinderId = null
-        viewModel.showSetupDialog(false)
-      },
+      onDismiss = { viewModel.dismissSetupDialog() },
       onConfirm = { newConfig ->
-        isAddBottleMode = false
-        editingCylinderId = null
         when {
           addMode -> viewModel.addNewCylinder(newConfig, selectImmediately = newConfig.bottleStatus != BottleStatus.SPARE_FULL)
           editMode -> viewModel.updateCylinderSettings(newConfig)
           else -> viewModel.resetOrSetupCylinder(newConfig)
         }
-      }
-    )
-  }
-
-  if (uiState.showSettingsDialog) {
-    SettingsNotificationDialog(
-      projection = uiState.projection,
-      onDismiss = { viewModel.showSettingsDialog(false) },
-      onTriggerTestNotification = { viewModel.triggerTestNotification() },
-      onCheckForUpdates = {
-        viewModel.showSettingsDialog(false)
-        triggerUpdateCheck()
       }
     )
   }
@@ -381,6 +351,12 @@ internal fun MainScreenContent(
   nowMinuteOfDay: Int = currentLocalMinuteOfDay()
 ) {
   var showDeleteConfirm by remember { mutableStateOf(false) }
+
+  LaunchedEffect(uiState.widgetLaunchClearNonce) {
+    if (uiState.widgetLaunchClearNonce > 0L) {
+      showDeleteConfirm = false
+    }
+  }
 
   val currentProjection = uiState.projection
   if (showDeleteConfirm && currentProjection != null && onDeleteCylinder != null) {

@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import com.aquarium.co2tracker.ui.theme.*
 import java.util.Locale
 
@@ -84,7 +85,9 @@ fun QuickActionsRow(
 
     // 2x2 Minimal Utilitarian Control Grid
     Row(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(IntrinsicSize.Min),
       horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
     ) {
       ControlDeckButton(
@@ -92,7 +95,9 @@ fun QuickActionsRow(
         title = "Bubble Rate",
         accentColor = PearlEmerald,
         onClick = onBpsClick,
-        modifier = Modifier.weight(1f)
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxHeight()
       )
 
       ControlDeckButton(
@@ -100,12 +105,16 @@ fun QuickActionsRow(
         title = "Daily Timer",
         accentColor = StarphireCyan,
         onClick = onScheduleClick,
-        modifier = Modifier.weight(1f)
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxHeight()
       )
     }
 
     Row(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(IntrinsicSize.Min),
       horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
     ) {
       ControlDeckButton(
@@ -113,7 +122,9 @@ fun QuickActionsRow(
         title = "Scale Check",
         accentColor = DropCheckerOptimal,
         onClick = onScaleClick,
-        modifier = Modifier.weight(1f)
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxHeight()
       )
 
       ControlDeckButton(
@@ -121,7 +132,9 @@ fun QuickActionsRow(
         title = "Downtime",
         accentColor = DropCheckerAmber,
         onClick = onDowntimeClick,
-        modifier = Modifier.weight(1f)
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxHeight()
       )
     }
 
@@ -218,7 +231,9 @@ private fun ControlDeckButton(
         text = title,
         style = AquaTextStyles.bodySm,
         fontWeight = FontWeight.SemiBold,
-        color = InkPrimary
+        color = InkPrimary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
       )
     }
   }

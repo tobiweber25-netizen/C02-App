@@ -19,7 +19,7 @@ class Co2AlarmReceiver : BroadcastReceiver() {
       try {
         val repository = Co2Repository(context)
         val allProjections = repository.getAllProjections()
-        Co2AlarmScheduler.evaluateAndNotifyAllActive(context, allProjections)
+        Co2AlarmScheduler.evaluateAndNotifyAllActive(context, allProjections, updateWidgets = false)
         Co2WidgetProvider.refreshAllWidgetsNow(context)
       } catch (_: Exception) {
         if (intent != null) {

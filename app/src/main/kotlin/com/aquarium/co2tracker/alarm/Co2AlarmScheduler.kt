@@ -1,6 +1,7 @@
 package com.aquarium.co2tracker.alarm
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,6 +13,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -53,19 +55,17 @@ object Co2AlarmScheduler {
   }
 
   fun createNotificationChannel(context: Context) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      val channel = NotificationChannel(
-        CHANNEL_ID,
-        CHANNEL_NAME,
-        NotificationManager.IMPORTANCE_HIGH
-      ).apply {
-        description = "Exact-time high priority alarms when aquarium CO2 cylinder requires checking or refilling"
-        enableVibration(true)
-        vibrationPattern = longArrayOf(0, 450, 200, 450)
-      }
-      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-      manager.createNotificationChannel(channel)
+    val channel = NotificationChannel(
+      CHANNEL_ID,
+      CHANNEL_NAME,
+      NotificationManager.IMPORTANCE_HIGH
+    ).apply {
+      description = "Exact-time high priority alarms when aquarium CO2 cylinder requires checking or refilling"
+      enableVibration(true)
+      vibrationPattern = longArrayOf(0, 450, 200, 450)
     }
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    manager.createNotificationChannel(channel)
   }
 
   fun canScheduleExactAlarms(context: Context): Boolean {
@@ -82,7 +82,6 @@ object Co2AlarmScheduler {
   }
 
   fun isAlertChannelMuted(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
     createNotificationChannel(context)
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     val channel = manager.getNotificationChannel(CHANNEL_ID) ?: return false
@@ -139,31 +138,34 @@ object Co2AlarmScheduler {
     )
   }
 
+  @SuppressLint("ApplySharedPref")
   private fun saveDeliveryState(context: Context, cylinderId: Long, state: AlertDeliveryState) {
     val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val p = keyPrefix(cylinderId)
-    prefs.edit()
-      .putLong("${p}setup_timestamp_millis", state.setupTimestampMillis)
-      .putBoolean("${p}check_in_notified", state.checkInNotified)
-      .putString("${p}last_notified_stage", state.lastNotifiedStage?.name)
-      .putLong("${p}last_notified_at_millis", state.lastNotifiedAtMillis)
-      .putLong("${p}paused_reminder_for_millis", state.pausedReminderForMillis)
-      .commit()
+    // Synchronous commit ensures alert delivery state persists before BroadcastReceiver.goAsync() exits
+    prefs.edit(commit = true) {
+      putLong("${p}setup_timestamp_millis", state.setupTimestampMillis)
+      putBoolean("${p}check_in_notified", state.checkInNotified)
+      putString("${p}last_notified_stage", state.lastNotifiedStage?.name)
+      putLong("${p}last_notified_at_millis", state.lastNotifiedAtMillis)
+      putLong("${p}paused_reminder_for_millis", state.pausedReminderForMillis)
+    }
   }
 
+  @SuppressLint("ApplySharedPref")
   fun clearDeliveryState(context: Context, cylinderId: Long? = null) = synchronized(alarmLock) {
     val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     if (cylinderId == null) {
-      prefs.edit().clear().commit()
+      prefs.edit(commit = true) { clear() }
     } else {
       val p = keyPrefix(cylinderId)
-      prefs.edit()
-        .remove("${p}setup_timestamp_millis")
-        .remove("${p}check_in_notified")
-        .remove("${p}last_notified_stage")
-        .remove("${p}last_notified_at_millis")
-        .remove("${p}paused_reminder_for_millis")
-        .commit()
+      prefs.edit(commit = true) {
+        remove("${p}setup_timestamp_millis")
+        remove("${p}check_in_notified")
+        remove("${p}last_notified_stage")
+        remove("${p}last_notified_at_millis")
+        remove("${p}paused_reminder_for_millis")
+      }
     }
   }
 
@@ -173,13 +175,14 @@ object Co2AlarmScheduler {
   fun evaluateAndNotifyAllActive(
     context: Context,
     projections: List<CylinderProjection>,
-    nowMillis: Long = System.currentTimeMillis()
+    nowMillis: Long = System.currentTimeMillis(),
+    updateWidgets: Boolean = true
   ) = synchronized(alarmLock) {
     createNotificationChannel(context)
     val active = projections.filter { it.config.bottleStatus == BottleStatus.ACTIVE }
     if (active.isEmpty()) {
       cancelAlarm(context)
-      Co2WidgetProvider.updateAllWidgets(context)
+      if (updateWidgets) Co2WidgetProvider.updateAllWidgets(context)
       return@synchronized
     }
 
@@ -240,19 +243,22 @@ object Co2AlarmScheduler {
       }
     }
 
-    Co2WidgetProvider.updateAllWidgets(context)
+    if (updateWidgets) {
+      Co2WidgetProvider.updateAllWidgets(context)
+    }
   }
 
   fun scheduleForAllActive(
     context: Context,
     projections: List<CylinderProjection>,
-    nowMillis: Long = System.currentTimeMillis()
+    nowMillis: Long = System.currentTimeMillis(),
+    updateWidgets: Boolean = true
   ) = synchronized(alarmLock) {
     createNotificationChannel(context)
     val active = projections.filter { it.config.bottleStatus == BottleStatus.ACTIVE }
     if (active.isEmpty()) {
       cancelAlarm(context)
-      Co2WidgetProvider.updateAllWidgets(context)
+      if (updateWidgets) Co2WidgetProvider.updateAllWidgets(context)
       return@synchronized
     }
 
@@ -281,7 +287,9 @@ object Co2AlarmScheduler {
       }
     }
 
-    Co2WidgetProvider.updateAllWidgets(context)
+    if (updateWidgets) {
+      Co2WidgetProvider.updateAllWidgets(context)
+    }
   }
 
   /**
@@ -371,17 +379,11 @@ object Co2AlarmScheduler {
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
         alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, plan.triggerAtMillis, pendingIntent)
-      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, plan.triggerAtMillis, pendingIntent)
       } else {
-        alarmManager.setExact(AlarmManager.RTC_WAKEUP, plan.triggerAtMillis, pendingIntent)
+        alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, plan.triggerAtMillis, pendingIntent)
       }
     } catch (_: SecurityException) {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, plan.triggerAtMillis, pendingIntent)
-      } else {
-        alarmManager.set(AlarmManager.RTC_WAKEUP, plan.triggerAtMillis, pendingIntent)
-      }
+      alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, plan.triggerAtMillis, pendingIntent)
     }
   }
 

@@ -118,7 +118,7 @@ fun BpsUpdateDialog(
           FilterChip(
             selected = inputMode == mode,
             onClick = { inputMode = mode },
-            label = { Text(mode.label, style = AquaTextStyles.caption) },
+            label = { Text(mode.label, style = AquaTextStyles.caption, maxLines = 1, softWrap = false) },
             colors = aquaChipColors(PearlEmerald),
             modifier = Modifier.weight(1f)
           )
@@ -267,7 +267,7 @@ fun BpsUpdateDialog(
                   FilledTonalButton(
                     onClick = {
                       val cur = Co2PhysicsEngine.parseDecimalInput(bpsText) ?: projection.currentBps
-                      val next = (cur + delta).coerceIn(0.2, Co2InputValidator.MAX_BPS)
+                      val next = (cur + delta).coerceIn(0.1, 8.0)
                       bpsText = String.format(Locale.US, "%.1f", next)
                     },
                     modifier = Modifier.weight(1f),

@@ -218,4 +218,35 @@ class Co2WidgetProviderTest {
     assertTrue(launchIntent.getBooleanExtra(MainActivity.EXTRA_OPEN_ACTIVE_CYLINDER, false))
     assertEquals(42L, launchIntent.getLongExtra(MainActivity.EXTRA_TARGET_CYLINDER_ID, -1L))
   }
+
+  @Test
+  fun resolveWidgetDimensionsMatchesPortraitHeightAndFixedHorizontalBarHeight() {
+    val verticalOptions = Bundle().apply {
+      putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 50)
+      putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 90)
+      putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 96)
+      putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 168)
+    }
+    val (vW, vH, vTextDp) = Co2WidgetProvider.resolveWidgetDimensionsDp(
+      context = context,
+      orientation = GaugeOrientation.VERTICAL,
+      options = verticalOptions
+    )
+    assertEquals(34f, vW, 0.01f)
+    assertEquals(124f, vH, 0.01f) // Uses portrait MAX_HEIGHT (168 - 44), not landscape MIN_HEIGHT (96 - 44)
+    assertEquals(12f, vTextDp, 0.01f) // Narrow 1x2 cell clamps text size so "100%" never clips
+
+    val horizontalOptions = Bundle().apply {
+      putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 160)
+      putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 72)
+    }
+    val (hW, hH, hTextDp) = Co2WidgetProvider.resolveWidgetDimensionsDp(
+      context = context,
+      orientation = GaugeOrientation.HORIZONTAL,
+      options = horizontalOptions
+    )
+    assertEquals(84f, hW, 0.01f)
+    assertEquals(16f, hH, 0.01f) // Matches fixed 16dp ImageView height in widget_co2_horizontal.xml
+    assertEquals(15.5f, hTextDp, 0.01f)
+  }
 }

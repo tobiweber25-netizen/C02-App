@@ -107,11 +107,11 @@ class Co2AlarmSchedulerReliabilityTest {
     shadowNotificationManager.setNotificationsEnabled(false)
     Co2AlarmScheduler.evaluateAndNotifyAllActive(context, listOf(projDue), dueNow)
     assertEquals(0, shadowNotificationManager.size())
-    val blockedAlarm = shadowAlarmManager.nextScheduledAlarm
+    val blockedAlarm = shadowAlarmManager.peekNextScheduledAlarm()
     assertNotNull("Must keep watchdog/deferred alarm armed when blocked", blockedAlarm)
     assertTrue(
       "Must NOT spin every 5 seconds when notifications are blocked",
-      blockedAlarm!!.triggerAtTime >= dueNow + TimeUnit.MINUTES.toMillis(1)
+      blockedAlarm!!.getTriggerAtMs() >= dueNow + TimeUnit.MINUTES.toMillis(1)
     )
 
     // 2. Re-enable notifications -> due alert MUST now fire immediately because it was NOT marked delivered
@@ -153,18 +153,18 @@ class Co2AlarmSchedulerReliabilityTest {
     // Allowed exact alarms -> scheduled with RTC_WAKEUP
     ShadowAlarmManager.setCanScheduleExactAlarms(true)
     Co2AlarmScheduler.scheduleForAllActive(context, listOf(proj), now)
-    val exactAlarm = shadowAlarmManager.nextScheduledAlarm
+    val exactAlarm = shadowAlarmManager.peekNextScheduledAlarm()
     assertNotNull(exactAlarm)
-    assertEquals(AlarmManager.RTC_WAKEUP, exactAlarm!!.type)
-    assertTrue(exactAlarm.allowWhileIdle)
+    assertEquals(AlarmManager.RTC_WAKEUP, exactAlarm!!.getType())
+    assertTrue(exactAlarm.isAllowWhileIdle())
 
     // Denied exact alarms -> still schedules inexact allow-while-idle fallback
     ShadowAlarmManager.setCanScheduleExactAlarms(false)
     Co2AlarmScheduler.scheduleForAllActive(context, listOf(proj), now)
-    val fallbackAlarm = shadowAlarmManager.nextScheduledAlarm
+    val fallbackAlarm = shadowAlarmManager.peekNextScheduledAlarm()
     assertNotNull("Inexact fallback alarm must still be armed when exact permission is denied", fallbackAlarm)
-    assertEquals(AlarmManager.RTC_WAKEUP, fallbackAlarm!!.type)
-    assertTrue(fallbackAlarm.allowWhileIdle)
+    assertEquals(AlarmManager.RTC_WAKEUP, fallbackAlarm!!.getType())
+    assertTrue(fallbackAlarm.isAllowWhileIdle())
   }
 
   @Test
@@ -190,7 +190,7 @@ class Co2AlarmSchedulerReliabilityTest {
     // Pause at 0 BPS -> watchdog & alarm should cancel cleanly
     repo.addEvent(LedgerEventType.BPS_CHANGE, 0.0, 600, 1080, timestampMillis = now)
     Co2AlarmScheduler.evaluateAndNotifyAllActive(context, repo.getAllProjections(now), now)
-    assertNull("0-BPS bottle must have no armed alarm", shadowAlarmManager.nextScheduledAlarm)
+    assertNull("0-BPS bottle must have no armed alarm", shadowAlarmManager.peekNextScheduledAlarm())
   }
 
   @Test
@@ -220,7 +220,7 @@ class Co2AlarmSchedulerReliabilityTest {
         waited++
       }
       assertTrue("BootReceiver should catch up alert for action $action", shadowNotificationManager.size() >= 1)
-      assertNotNull("BootReceiver should reschedule follow-up alarm for $action", shadowAlarmManager.nextScheduledAlarm)
+      assertNotNull("BootReceiver should reschedule follow-up alarm for $action", shadowAlarmManager.peekNextScheduledAlarm())
     }
   }
 
@@ -264,8 +264,9 @@ class Co2AlarmSchedulerReliabilityTest {
       .map { Co2PhysicsEngine.evaluateLedger(it, emptyList(), now) }
 
     Co2AlarmScheduler.scheduleForAllActive(context, projections, now)
-    val alarm = shadowAlarmManager.nextScheduledAlarm
+    val alarm = shadowAlarmManager.peekNextScheduledAlarm()
     assertNotNull(alarm)
+    @Suppress("DEPRECATION")
     val pendingIntent = shadowOf(alarm!!.operation)
     val scheduledCylinderId = pendingIntent.savedIntent.getLongExtra("CYLINDER_ID", -1L)
     assertEquals("Earliest active cylinder (Fast 60P) should be armed", 2L, scheduledCylinderId)

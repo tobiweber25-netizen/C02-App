@@ -4,4 +4,5 @@
     <string name="widget_vertical_description">Compact vertical fill gauge for the active CO2 cylinder</string>
     <string name="widget_horizontal_label">CO2 Fill · Horizontal</string>
     <string name="widget_horizontal_description">Compact horizontal fill bar for the active CO2 cylinder</string>
+    <string name="widget_inactive_placeholder">--</string>
 </resources>

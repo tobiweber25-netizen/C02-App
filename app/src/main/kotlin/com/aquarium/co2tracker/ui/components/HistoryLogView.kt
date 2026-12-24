@@ -276,13 +276,20 @@ private fun RefillArchiveCard(
       if (onDelete != null) {
         Box(
           modifier = Modifier
-            .size(IconSize.lg)
-            .clip(RoundedCornerShape(Radius.xs))
-            .background(DropCheckerCoral.copy(alpha = AlphaTokens.subtleTint))
+            .size(IconSize.minTouchTarget)
+            .clip(RoundedCornerShape(Radius.sm))
             .clickable(onClick = onDelete),
           contentAlignment = Alignment.Center
         ) {
-          AquaIcon(type = AquaIconType.TRASH, tint = DropCheckerCoral, size = IconSize.xs)
+          Box(
+            modifier = Modifier
+              .size(IconSize.lg)
+              .clip(RoundedCornerShape(Radius.xs))
+              .background(DropCheckerCoral.copy(alpha = AlphaTokens.subtleTint)),
+            contentAlignment = Alignment.Center
+          ) {
+            AquaIcon(type = AquaIconType.TRASH, tint = DropCheckerCoral, size = IconSize.xs)
+          }
         }
       }
     }
@@ -344,7 +351,7 @@ private fun LedgerTimelineRow(
   isLast: Boolean,
   onDeleteClick: () -> Unit
 ) {
-  val dateFormatter = SimpleDateFormat("dd MMM · HH:mm", Locale.getDefault())
+  val dateFormatter = remember { SimpleDateFormat("dd MMM · HH:mm", Locale.getDefault()) }
   val dateStr = dateFormatter.format(Date(event.timestampMillis))
 
   val (accentColor, iconType) = when (event.eventType) {
@@ -450,13 +457,20 @@ private fun LedgerTimelineRow(
           if (event.eventType != LedgerEventType.SETUP) {
             Box(
               modifier = Modifier
-                .size(IconSize.lg)
-                .clip(RoundedCornerShape(Radius.xs))
-                .background(DropCheckerCoral.copy(alpha = AlphaTokens.subtleTint))
+                .size(IconSize.minTouchTarget)
+                .clip(RoundedCornerShape(Radius.sm))
                 .clickable(onClick = onDeleteClick),
               contentAlignment = Alignment.Center
             ) {
-              AquaIcon(type = AquaIconType.TRASH, tint = DropCheckerCoral, size = IconSize.xs)
+              Box(
+                modifier = Modifier
+                  .size(IconSize.lg)
+                  .clip(RoundedCornerShape(Radius.xs))
+                  .background(DropCheckerCoral.copy(alpha = AlphaTokens.subtleTint)),
+                contentAlignment = Alignment.Center
+              ) {
+                AquaIcon(type = AquaIconType.TRASH, tint = DropCheckerCoral, size = IconSize.xs)
+              }
             }
           }
         }

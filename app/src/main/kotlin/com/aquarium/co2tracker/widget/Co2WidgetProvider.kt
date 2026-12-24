@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.text.SpannableString
 import android.text.Spanned
@@ -24,6 +25,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal enum class WidgetTone {
   EMERALD,
@@ -79,7 +82,8 @@ class Co2WidgetProvider : AppWidgetProvider() {
           context = context,
           appWidgetManager = appWidgetManager,
           appWidgetIds = intArrayOf(appWidgetId),
-          orientation = GaugeOrientation.VERTICAL
+          orientation = GaugeOrientation.VERTICAL,
+          overrideOptions = newOptions
         )
       } finally {
         pendingResult.finish()
@@ -89,6 +93,7 @@ class Co2WidgetProvider : AppWidgetProvider() {
 
   companion object {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val refreshMutex = Mutex()
 
     /**
      * Resolves the active CO2 cylinder strictly from [BottleStatus.ACTIVE] bottles:
@@ -147,6 +152,49 @@ class Co2WidgetProvider : AppWidgetProvider() {
         }
       }
 
+    internal fun resolveWidgetDimensionsDp(
+      context: Context,
+      orientation: GaugeOrientation,
+      options: Bundle?
+    ): Triple<Float, Float, Float> {
+      val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+      val minW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0
+      val maxW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0) ?: 0
+      val minH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
+      val maxH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0) ?: 0
+
+      // On Android AppWidgetOptions: portrait uses (MIN_WIDTH, MAX_HEIGHT); landscape uses (MAX_WIDTH, MIN_HEIGHT).
+      val activeW = if (isLandscape) (if (maxW > 0) maxW else minW) else (if (minW > 0) minW else maxW)
+      val activeH = if (isLandscape) (if (minH > 0) minH else maxH) else (if (maxH > 0) maxH else minH)
+
+      return when (orientation) {
+        GaugeOrientation.VERTICAL -> {
+          val widgetW = (if (activeW > 0) activeW else 58).toFloat()
+          val widgetH = (if (activeH > 0) activeH else 128).toFloat()
+          val innerW = (widgetW - 16f).coerceIn(28f, 140f)
+          val innerH = (widgetH - 44f).coerceIn(54f, 320f)
+          val textDp = when {
+            widgetW < 52f -> 12f
+            widgetW < 64f -> 13.5f
+            widgetW < 82f -> 15f
+            else -> 16f
+          }
+          Triple(innerW, innerH, textDp)
+        }
+
+        GaugeOrientation.HORIZONTAL -> {
+          val widgetW = (if (activeW > 0) activeW else 148).toFloat()
+          val innerW = (widgetW - 76f).coerceIn(48f, 300f)
+          val innerH = 16f // Matches fixed 16dp ImageView height in widget_co2_horizontal.xml
+          val textDp = when {
+            widgetW < 126f -> 13.5f
+            else -> 15.5f
+          }
+          Triple(innerW, innerH, textDp)
+        }
+      }
+    }
+
     internal fun buildRemoteViews(
       context: Context,
       state: CompactWidgetState,
@@ -158,35 +206,7 @@ class Co2WidgetProvider : AppWidgetProvider() {
         GaugeOrientation.HORIZONTAL -> R.layout.widget_co2_horizontal
       }
 
-      val minW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0
-      val minH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
-
-      val (gaugeWidthDp, gaugeHeightDp, textSp) = when (orientation) {
-        GaugeOrientation.VERTICAL -> {
-          val widgetW = (if (minW > 0) minW else 58).toFloat()
-          val widgetH = (if (minH > 0) minH else 128).toFloat()
-          val innerW = (widgetW - 16f).coerceIn(28f, 120f)
-          val innerH = (widgetH - 46f).coerceIn(54f, 280f)
-          val sp = when {
-            widgetW < 54f -> 13.5f
-            widgetW < 76f -> 15f
-            else -> 16.5f
-          }
-          Triple(innerW, innerH, sp)
-        }
-
-        GaugeOrientation.HORIZONTAL -> {
-          val widgetW = (if (minW > 0) minW else 148).toFloat()
-          val widgetH = (if (minH > 0) minH else 52).toFloat()
-          val innerW = (widgetW - 76f).coerceIn(48f, 300f)
-          val innerH = (widgetH * 0.34f).coerceIn(14f, 22f)
-          val sp = when {
-            widgetW < 126f -> 14.5f
-            else -> 16f
-          }
-          Triple(innerW, innerH, sp)
-        }
-      }
+      val (gaugeWidthDp, gaugeHeightDp, textDp) = resolveWidgetDimensionsDp(context, orientation, options)
 
       val gaugeBitmap = Co2WidgetGaugeRenderer.renderGaugeBitmap(
         context = context,
@@ -213,7 +233,7 @@ class Co2WidgetProvider : AppWidgetProvider() {
       )
       views.setOnClickPendingIntent(R.id.widget_root, openAppPending)
       views.setImageViewBitmap(R.id.widget_gauge_image, gaugeBitmap)
-      views.setTextViewTextSize(R.id.widget_percent, TypedValue.COMPLEX_UNIT_SP, textSp)
+      views.setTextViewTextSize(R.id.widget_percent, TypedValue.COMPLEX_UNIT_DIP, textDp)
       views.setTextViewText(R.id.widget_percent, buildStyledReadout(context, state))
       views.setContentDescription(
         R.id.widget_root,
@@ -253,13 +273,15 @@ class Co2WidgetProvider : AppWidgetProvider() {
       val horizontalIds = manager.getAppWidgetIds(ComponentName(context, Co2HorizontalWidgetProvider::class.java))
       if (verticalIds.isEmpty() && horizontalIds.isEmpty()) return
 
-      runCatching {
-        val state = loadCurrentCompactState(context)
-        if (verticalIds.isNotEmpty()) {
-          applyStateToWidgets(context, manager, verticalIds, state, GaugeOrientation.VERTICAL)
-        }
-        if (horizontalIds.isNotEmpty()) {
-          applyStateToWidgets(context, manager, horizontalIds, state, GaugeOrientation.HORIZONTAL)
+      refreshMutex.withLock {
+        runCatching {
+          val state = loadCurrentCompactState(context)
+          if (verticalIds.isNotEmpty()) {
+            applyStateToWidgets(context, manager, verticalIds, state, GaugeOrientation.VERTICAL)
+          }
+          if (horizontalIds.isNotEmpty()) {
+            applyStateToWidgets(context, manager, horizontalIds, state, GaugeOrientation.HORIZONTAL)
+          }
         }
       }
     }
@@ -279,11 +301,14 @@ class Co2WidgetProvider : AppWidgetProvider() {
       context: Context,
       appWidgetManager: AppWidgetManager,
       appWidgetIds: IntArray,
-      orientation: GaugeOrientation
+      orientation: GaugeOrientation,
+      overrideOptions: Bundle? = null
     ) {
       if (appWidgetIds.isEmpty()) return
-      val state = loadCurrentCompactState(context)
-      applyStateToWidgets(context, appWidgetManager, appWidgetIds, state, orientation)
+      refreshMutex.withLock {
+        val state = loadCurrentCompactState(context)
+        applyStateToWidgets(context, appWidgetManager, appWidgetIds, state, orientation, overrideOptions)
+      }
     }
 
     private suspend fun loadCurrentCompactState(context: Context): CompactWidgetState {
@@ -297,10 +322,11 @@ class Co2WidgetProvider : AppWidgetProvider() {
       appWidgetManager: AppWidgetManager,
       appWidgetIds: IntArray,
       state: CompactWidgetState,
-      orientation: GaugeOrientation
+      orientation: GaugeOrientation,
+      overrideOptions: Bundle? = null
     ) {
       for (widgetId in appWidgetIds) {
-        val options = appWidgetManager.getAppWidgetOptions(widgetId)
+        val options = overrideOptions ?: appWidgetManager.getAppWidgetOptions(widgetId)
         val views = buildRemoteViews(context, state, orientation, options)
         appWidgetManager.updateAppWidget(widgetId, views)
       }

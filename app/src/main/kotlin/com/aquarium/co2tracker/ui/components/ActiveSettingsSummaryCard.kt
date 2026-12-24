@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.style.TextOverflow
 import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.CylinderProjection
 import com.aquarium.co2tracker.domain.FluidType
@@ -41,7 +42,9 @@ fun ActiveSettingsSummaryCard(
   ) {
     // 1. Key Rate Pair: Bubble Rate & Daily Burn
     Row(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(IntrinsicSize.Min),
       horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
     ) {
       TelemetryTile(
@@ -51,7 +54,9 @@ fun ActiveSettingsSummaryCard(
         accentColor = PearlEmerald,
         iconType = AquaIconType.BUBBLE_VALVE,
         onClick = onBpsClick,
-        modifier = Modifier.weight(1f)
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxHeight()
       )
 
       TelemetryTile(
@@ -61,7 +66,9 @@ fun ActiveSettingsSummaryCard(
         accentColor = StarphireCyan,
         iconType = AquaIconType.BRAND_DROPLET,
         onClick = null,
-        modifier = Modifier.weight(1f)
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxHeight()
       )
     }
 
@@ -116,7 +123,7 @@ fun ActiveSettingsSummaryCard(
       else -> DropCheckerAqua
     }
     val fluidShortName = if (projection.config.fluidType == FluidType.WATER) "Water" else "Oil"
-    val hardwareSpec = "${Co2DisplayFormat.formatEditableDecimal(projection.config.workingPressureValue)} ${projection.config.workingPressureUnit.symbol} · $fluidShortName · ${projection.config.elevationMeters.roundToInt()} m"
+    val hardwareSpec = "${Co2DisplayFormat.formatEditableDecimal(projection.config.workingPressureBar)} bar · $fluidShortName · ${projection.config.elevationMeters.roundToInt()} m"
 
     RimlessGlassSurface(
       modifier = Modifier.fillMaxWidth(),
@@ -302,7 +309,11 @@ private fun TelemetryTile(
       Text(
         text = label,
         style = AquaTextStyles.monoMicro,
-        color = InkTertiary
+        color = InkTertiary,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f, fill = false)
       )
       AquaIcon(type = iconType, tint = accentColor, size = IconSize.sm)
     }
@@ -316,12 +327,17 @@ private fun TelemetryTile(
       Text(
         text = value,
         style = AquaTextStyles.displayNumber,
-        color = InkPrimary
+        color = InkPrimary,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis
       )
       Text(
         text = unit,
         style = AquaTextStyles.monoCaption,
         color = accentColor,
+        maxLines = 1,
+        softWrap = false,
         modifier = Modifier.padding(bottom = Spacing.xs)
       )
     }

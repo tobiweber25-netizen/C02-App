@@ -44,7 +44,8 @@ class Co2HorizontalWidgetProvider : AppWidgetProvider() {
           context = context,
           appWidgetManager = appWidgetManager,
           appWidgetIds = intArrayOf(appWidgetId),
-          orientation = GaugeOrientation.HORIZONTAL
+          orientation = GaugeOrientation.HORIZONTAL,
+          overrideOptions = newOptions
         )
       } finally {
         pendingResult.finish()

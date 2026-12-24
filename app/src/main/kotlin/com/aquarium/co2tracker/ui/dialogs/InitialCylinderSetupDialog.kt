@@ -79,9 +79,9 @@ fun InitialCylinderSetupDialog(
   }
 
   var workingPressureText by remember {
-    mutableStateOf(currentConfig?.workingPressureValue?.let(Co2DisplayFormat::formatEditableDecimal) ?: "2.5")
+    mutableStateOf(currentConfig?.workingPressureBar?.let(Co2DisplayFormat::formatEditableDecimal) ?: "2.5")
   }
-  var pressureUnit by remember { mutableStateOf(currentConfig?.workingPressureUnit ?: PressureUnit.BAR) }
+  val pressureUnit = PressureUnit.BAR
   var fluidType by remember { mutableStateOf(currentConfig?.fluidType ?: FluidType.WATER) }
   var elevationText by remember {
     mutableStateOf(if (currentConfig != null) Co2DisplayFormat.formatEditableDecimal(currentConfig.elevationMeters) else "0")
@@ -393,13 +393,15 @@ fun InitialCylinderSetupDialog(
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically
       ) {
         OutlinedTextField(
           value = startHourText,
           onValueChange = { if (it.length <= 2) startHourText = it },
-          label = { Text("ON h") },
+          label = { Text("ON Hour", maxLines = 1) },
           placeholder = { Text("10") },
+          suffix = { AquaUnitSuffix("h") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           singleLine = true,
           isError = validation.schedule.isStartHourError,
@@ -407,11 +409,13 @@ fun InitialCylinderSetupDialog(
           colors = aquaTextFieldColors(PearlEmerald),
           modifier = Modifier.weight(1f)
         )
+        Text(text = ":", style = AquaTextStyles.displayNumber, color = InkSecondary)
         OutlinedTextField(
           value = startMinText,
           onValueChange = { if (it.length <= 2) startMinText = it },
-          label = { Text("ON m") },
+          label = { Text("ON Min", maxLines = 1) },
           placeholder = { Text("30") },
+          suffix = { AquaUnitSuffix("m") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           singleLine = true,
           isError = validation.schedule.isStartMinuteError,
@@ -419,11 +423,19 @@ fun InitialCylinderSetupDialog(
           colors = aquaTextFieldColors(PearlEmerald),
           modifier = Modifier.weight(1f)
         )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
         OutlinedTextField(
           value = endHourText,
           onValueChange = { if (it.length <= 2) endHourText = it },
-          label = { Text("OFF h") },
+          label = { Text("OFF Hour", maxLines = 1) },
           placeholder = { Text("18") },
+          suffix = { AquaUnitSuffix("h") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           singleLine = true,
           isError = validation.schedule.isEndHourError,
@@ -431,11 +443,13 @@ fun InitialCylinderSetupDialog(
           colors = aquaTextFieldColors(PearlEmerald),
           modifier = Modifier.weight(1f)
         )
+        Text(text = ":", style = AquaTextStyles.displayNumber, color = InkSecondary)
         OutlinedTextField(
           value = endMinText,
           onValueChange = { if (it.length <= 2) endMinText = it },
-          label = { Text("OFF m") },
+          label = { Text("OFF Min", maxLines = 1) },
           placeholder = { Text("00") },
+          suffix = { AquaUnitSuffix("m") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           singleLine = true,
           isError = validation.schedule.isEndMinuteError,
@@ -465,55 +479,29 @@ fun InitialCylinderSetupDialog(
         modifier = Modifier.fillMaxWidth()
       )
 
-      // 3. Working Pressure
+      // 3. Working Pressure (Metric: bar)
       AquaSectionHeader(
         title = "Working Pressure",
         infoTitle = "Working Pressure",
-        infoMessage = "Read from the smaller outlet gauge on your CO2 regulator (not the high-pressure tank gauge).\n\nMost planted aquariums run at 2.0–3.0 bar (30–45 PSI)."
+        infoMessage = "Read from the smaller outlet gauge on your CO2 regulator (not the high-pressure tank gauge).\n\nMost planted aquariums run at 2.0–3.0 bar."
       )
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        OutlinedTextField(
-          value = workingPressureText,
-          onValueChange = { workingPressureText = it },
-          label = { Text("Pressure") },
-          placeholder = { Text(if (pressureUnit == PressureUnit.BAR) "2.5" else "36") },
-          suffix = { AquaUnitSuffix(pressureUnit.symbol) },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-          singleLine = true,
-          isError = workingPressureText.isNotBlank() && !validation.isPressureValid,
-          shape = RoundedCornerShape(Radius.md),
-          colors = aquaTextFieldColors(StarphireCyan),
-          modifier = Modifier.weight(1.2f)
-        )
-
-        Row(
-          modifier = Modifier.weight(1f),
-          horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
-        ) {
-          FilterChip(
-            selected = pressureUnit == PressureUnit.BAR,
-            onClick = { pressureUnit = PressureUnit.BAR },
-            label = { Text("bar", style = AquaTextStyles.monoCaption) },
-            colors = aquaChipColors(StarphireCyan),
-            modifier = Modifier.weight(1f)
-          )
-          FilterChip(
-            selected = pressureUnit == PressureUnit.PSI,
-            onClick = { pressureUnit = PressureUnit.PSI },
-            label = { Text("PSI", style = AquaTextStyles.monoCaption) },
-            colors = aquaChipColors(StarphireCyan),
-            modifier = Modifier.weight(1f)
-          )
-        }
-      }
-      if (validation.pressureErrorMessage != null) {
-        Text(text = validation.pressureErrorMessage, style = AquaTextStyles.caption, color = DropCheckerCoral)
-      }
+      OutlinedTextField(
+        value = workingPressureText,
+        onValueChange = { workingPressureText = it },
+        label = { Text("Pressure") },
+        placeholder = { Text("2.5") },
+        suffix = { AquaUnitSuffix("bar") },
+        supportingText = validation.pressureErrorMessage?.let { err ->
+          { Text(text = err, style = AquaTextStyles.caption, color = DropCheckerCoral) }
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        singleLine = true,
+        isError = workingPressureText.isNotBlank() && !validation.isPressureValid,
+        shape = RoundedCornerShape(Radius.md),
+        colors = aquaTextFieldColors(StarphireCyan),
+        modifier = Modifier.fillMaxWidth()
+      )
 
       // 4. Collapsible More Options (Fluid, Elevation, Alerts, Shop Days, Cost)
       val expanded = showMoreOptions || hasAdvancedError
@@ -584,49 +572,50 @@ fun InitialCylinderSetupDialog(
             infoMessage = "Air pressure is lower at higher altitudes (e.g. 1,700 m vs sea level 0 m).\n\nSetting your approximate elevation improves the starting estimate before your first scale check-in."
           )
 
+          OutlinedTextField(
+            value = elevationText,
+            onValueChange = { elevationText = it },
+            label = { Text("Altitude") },
+            placeholder = { Text("0") },
+            suffix = { AquaUnitSuffix("m") },
+            supportingText = validation.elevationErrorMessage?.let { err ->
+              { Text(text = err, style = AquaTextStyles.caption, color = DropCheckerCoral) }
+            },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            isError = elevationText.isNotBlank() && !validation.isElevationValid,
+            shape = RoundedCornerShape(Radius.md),
+            colors = aquaTextFieldColors(StarphireCyan),
+            modifier = Modifier.fillMaxWidth()
+          )
+
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
           ) {
-            OutlinedTextField(
-              value = elevationText,
-              onValueChange = { elevationText = it },
-              label = { Text("Altitude") },
-              placeholder = { Text("0") },
-              suffix = { AquaUnitSuffix("m") },
-              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-              singleLine = true,
-              isError = elevationText.isNotBlank() && !validation.isElevationValid,
-              shape = RoundedCornerShape(Radius.md),
-              colors = aquaTextFieldColors(StarphireCyan),
-              modifier = Modifier.weight(1f)
-            )
-
             FilledTonalButton(
               onClick = { elevationText = "0" },
+              modifier = Modifier.weight(1f),
               shape = RoundedCornerShape(Radius.md),
               colors = ButtonDefaults.filledTonalButtonColors(
                 containerColor = GlassWell,
                 contentColor = StarphireCyan
               )
             ) {
-              Text("0 m", style = AquaTextStyles.monoCaption)
+              Text("Sea Level · 0 m", style = AquaTextStyles.monoCaption, maxLines = 1)
             }
 
             FilledTonalButton(
               onClick = { elevationText = "1700" },
+              modifier = Modifier.weight(1f),
               shape = RoundedCornerShape(Radius.md),
               colors = ButtonDefaults.filledTonalButtonColors(
                 containerColor = GlassWell,
                 contentColor = StarphireCyan
               )
             ) {
-              Text("1700 m", style = AquaTextStyles.monoCaption)
+              Text("Highveld · 1700 m", style = AquaTextStyles.monoCaption, maxLines = 1)
             }
-          }
-          if (validation.elevationErrorMessage != null) {
-            Text(text = validation.elevationErrorMessage, style = AquaTextStyles.caption, color = DropCheckerCoral)
           }
 
           // Alerts & Shop Days
@@ -690,6 +679,7 @@ fun InitialCylinderSetupDialog(
               Box(
                 modifier = Modifier
                   .weight(1f)
+                  .heightIn(min = IconSize.minTouchTarget)
                   .clip(chipShape)
                   .background(if (isOpen) PearlEmerald.copy(alpha = AlphaTokens.mediumTint) else GlassWell)
                   .border(

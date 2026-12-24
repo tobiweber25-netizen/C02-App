@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import com.aquarium.co2tracker.data.Co2Repository
 import com.aquarium.co2tracker.widget.Co2WidgetProvider
 import kotlinx.coroutines.CoroutineScope
@@ -17,7 +18,8 @@ class BootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
     val action = intent?.action ?: return
     val isPermissionStateChange =
-      action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
     val isSystemWakeupEvent =
       action == Intent.ACTION_BOOT_COMPLETED ||
         action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
@@ -36,7 +38,7 @@ class BootReceiver : BroadcastReceiver() {
         try {
           val repository = Co2Repository(context)
           val allProjections = repository.getAllProjections()
-          Co2AlarmScheduler.evaluateAndNotifyAllActive(context, allProjections)
+          Co2AlarmScheduler.evaluateAndNotifyAllActive(context, allProjections, updateWidgets = false)
           Co2WidgetProvider.refreshAllWidgetsNow(context)
         } catch (_: Exception) {
           // Graceful catch for direct-boot / credential-encrypted storage before unlock

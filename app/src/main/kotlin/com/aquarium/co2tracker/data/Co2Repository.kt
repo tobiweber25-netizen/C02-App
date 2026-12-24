@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import androidx.core.database.sqlite.transaction
 import com.aquarium.co2tracker.domain.*
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +66,10 @@ class Co2Repository(
     getEventsInternal(cfg.id)
   }
 
+  suspend fun getEventsForCylinder(cylinderId: Long): List<LedgerEvent> = withContext(ioDispatcher) {
+    getEventsInternal(cylinderId)
+  }
+
   suspend fun getRefillArchive(): List<RefillArchiveEntry> = withContext(ioDispatcher) {
     getArchiveInternal()
   }
@@ -80,44 +85,36 @@ class Co2Repository(
       return@withContext refreshProjection()
     }
     val db = dbHelper.writableDatabase
-    db.beginTransaction()
-    try {
-      db.insertWithOnConflict("cylinder_config", null, configToContentValues(clean), SQLiteDatabase.CONFLICT_REPLACE)
+    db.transaction {
+      insertWithOnConflict("cylinder_config", null, configToContentValues(clean), SQLiteDatabase.CONFLICT_REPLACE)
       val setupCv = ContentValues().apply {
         put("bps", clean.startingBps)
         put("solenoid_start_min", clean.solenoidStartMinutes)
         put("solenoid_end_min", clean.solenoidEndMinutes)
       }
-      val updatedRows = db.update(
+      val updatedRows = update(
         "ledger_events",
         setupCv,
         "cylinder_id = ? AND event_type = ?",
         arrayOf(clean.id.toString(), LedgerEventType.SETUP.name)
       )
       if (updatedRows == 0) {
-        insertSetupEvent(db, clean)
+        insertSetupEvent(this, clean)
       }
-      db.setTransactionSuccessful()
-    } finally {
-      db.endTransaction()
     }
     refreshProjection()
   }
 
   suspend fun selectCylinder(cylinderId: Long): CylinderProjection? = withContext(ioDispatcher) {
     val db = dbHelper.writableDatabase
-    db.beginTransaction()
-    try {
-      val target = getConfigByIdInternal(db, cylinderId)
+    db.transaction {
+      val target = getConfigByIdInternal(this, cylinderId)
       if (target != null) {
         val clearCv = ContentValues().apply { put("is_selected", 0) }
-        db.update("cylinder_config", clearCv, null, null)
+        update("cylinder_config", clearCv, null, null)
         val selectCv = ContentValues().apply { put("is_selected", 1) }
-        db.update("cylinder_config", selectCv, "id = ?", arrayOf(cylinderId.toString()))
+        update("cylinder_config", selectCv, "id = ?", arrayOf(cylinderId.toString()))
       }
-      db.setTransactionSuccessful()
-    } finally {
-      db.endTransaction()
     }
     refreshProjection()
   }
@@ -130,10 +127,9 @@ class Co2Repository(
     require(clean.isConfigured) { "Cylinder weights must be finite with full gross weight exceeding effective tare weight" }
     val db = dbHelper.writableDatabase
     lateinit var finalConfig: CylinderConfig
-    db.beginTransaction()
-    try {
-      val existingCount = getAllConfigsInternal(db).size
-      val nextId = getNextCylinderIdInternal(db)
+    db.transaction {
+      val existingCount = getAllConfigsInternal(this).size
+      val nextId = getNextCylinderIdInternal(this)
       val shouldSelect = selectImmediately || existingCount == 0
       finalConfig = sanitizeConfig(
         clean.copy(
@@ -143,13 +139,10 @@ class Co2Repository(
       )
       if (shouldSelect) {
         val clearCv = ContentValues().apply { put("is_selected", 0) }
-        db.update("cylinder_config", clearCv, null, null)
+        update("cylinder_config", clearCv, null, null)
       }
-      db.insertWithOnConflict("cylinder_config", null, configToContentValues(finalConfig), SQLiteDatabase.CONFLICT_REPLACE)
-      insertSetupEvent(db, finalConfig)
-      db.setTransactionSuccessful()
-    } finally {
-      db.endTransaction()
+      insertWithOnConflict("cylinder_config", null, configToContentValues(finalConfig), SQLiteDatabase.CONFLICT_REPLACE)
+      insertSetupEvent(this, finalConfig)
     }
     val selected = refreshProjection()
     if (finalConfig.isSelected && selected != null) {
@@ -169,11 +162,10 @@ class Co2Repository(
     val now = System.currentTimeMillis()
     lateinit var finalConfig: CylinderConfig
 
-    db.beginTransaction()
-    try {
-      val existing = getConfigByIdInternal(db, clean.id) ?: getSelectedConfigInternal(db)
+    db.transaction {
+      val existing = getConfigByIdInternal(this, clean.id) ?: getSelectedConfigInternal(this)
       val existingProjection = existing?.let {
-        Co2PhysicsEngine.evaluateLedger(it, getEventsInternal(db, it.id), now)
+        Co2PhysicsEngine.evaluateLedger(it, getEventsInternal(this, it.id), now)
       }
 
       // Archive previous fill cycle ONLY when the outgoing bottle was ACTIVE and meaningful usage elapsed
@@ -186,7 +178,7 @@ class Co2Repository(
         val elapsedHours = (now - existing.setupTimestampMillis) / Co2PhysicsEngine.MILLIS_PER_HOUR
         if (elapsedHours >= 1.0 || existingProjection.totalConsumedGrams >= 5.0) {
           insertArchiveEntryInternal(
-            db = db,
+            db = this,
             projection = existingProjection,
             endedAtMillis = now,
             refillCost = existing.lastRefillCost,
@@ -208,12 +200,12 @@ class Co2Repository(
 
       // Ensure selected
       val clearCv = ContentValues().apply { put("is_selected", 0) }
-      db.update("cylinder_config", clearCv, null, null)
+      update("cylinder_config", clearCv, null, null)
 
-      db.insertWithOnConflict("cylinder_config", null, configToContentValues(finalConfig), SQLiteDatabase.CONFLICT_REPLACE)
+      insertWithOnConflict("cylinder_config", null, configToContentValues(finalConfig), SQLiteDatabase.CONFLICT_REPLACE)
 
       // Clear old ledger events for this cylinder
-      db.delete("ledger_events", "cylinder_id = ?", arrayOf(finalConfig.id.toString()))
+      delete("ledger_events", "cylinder_id = ?", arrayOf(finalConfig.id.toString()))
 
       // Add fresh initial setup event
       val setupNote = if (targetStatus == BottleStatus.READY) {
@@ -221,11 +213,7 @@ class Co2Repository(
       } else {
         null
       }
-      insertSetupEvent(db, finalConfig, setupNote)
-
-      db.setTransactionSuccessful()
-    } finally {
-      db.endTransaction()
+      insertSetupEvent(this, finalConfig, setupNote)
     }
     refreshProjection() ?: throw IllegalStateException("Failed to calculate projection after cylinder setup")
   }
@@ -240,17 +228,16 @@ class Co2Repository(
     nowMillis: Long = System.currentTimeMillis()
   ): CylinderProjection? = withContext(ioDispatcher) {
     val db = dbHelper.writableDatabase
-    db.beginTransaction()
-    try {
-      val target = getConfigByIdInternal(db, cylinderId)
+    db.transaction {
+      val target = getConfigByIdInternal(this, cylinderId)
       if (target != null && target.bottleStatus == BottleStatus.READY) {
-        val preProj = Co2PhysicsEngine.evaluateLedger(target, getEventsInternal(db, target.id), nowMillis)
+        val preProj = Co2PhysicsEngine.evaluateLedger(target, getEventsInternal(this, target.id), nowMillis)
         val resolvedBps = startingBps
           ?.takeIf { it.isFinite() && it in 0.0..Co2InputValidator.MAX_BPS }
           ?: preProj.currentBps
 
         val clearCv = ContentValues().apply { put("is_selected", 0) }
-        db.update("cylinder_config", clearCv, null, null)
+        update("cylinder_config", clearCv, null, null)
 
         val activated = sanitizeConfig(
           target.copy(
@@ -263,13 +250,10 @@ class Co2Repository(
             solenoidEndMinutes = preProj.currentEndMinutes
           )
         )
-        db.insertWithOnConflict("cylinder_config", null, configToContentValues(activated), SQLiteDatabase.CONFLICT_REPLACE)
-        db.delete("ledger_events", "cylinder_id = ?", arrayOf(activated.id.toString()))
-        insertSetupEvent(db, activated, "Activated on tank (${activated.initialNetCo2Grams.roundToInt()}g net CO2)")
+        insertWithOnConflict("cylinder_config", null, configToContentValues(activated), SQLiteDatabase.CONFLICT_REPLACE)
+        delete("ledger_events", "cylinder_id = ?", arrayOf(activated.id.toString()))
+        insertSetupEvent(this, activated, "Activated on tank (${activated.initialNetCo2Grams.roundToInt()}g net CO2)")
       }
-      db.setTransactionSuccessful()
-    } finally {
-      db.endTransaction()
     }
     refreshProjection()
   }
@@ -286,18 +270,17 @@ class Co2Repository(
     val db = dbHelper.writableDatabase
     val now = System.currentTimeMillis()
 
-    db.beginTransaction()
-    try {
-      val allConfigs = getAllConfigsInternal(db)
+    db.transaction {
+      val allConfigs = getAllConfigsInternal(this)
       val current = allConfigs.firstOrNull { it.isSelected } ?: allConfigs.firstOrNull()
-      val spare = getConfigByIdInternal(db, spareCylinderId)
+      val spare = getConfigByIdInternal(this, spareCylinderId)
       if (spare != null && spare.bottleStatus == BottleStatus.SPARE_FULL) {
         val outgoing = when {
           current != null && current.bottleStatus == BottleStatus.ACTIVE -> current
           else -> allConfigs.singleOrNull { it.bottleStatus == BottleStatus.ACTIVE }
         }
         val outgoingProj = outgoing?.let {
-          Co2PhysicsEngine.evaluateLedger(it, getEventsInternal(db, it.id), now)
+          Co2PhysicsEngine.evaluateLedger(it, getEventsInternal(this, it.id), now)
         }
         val carriedCoeff = if (
           carryCalibrationFromCurrent &&
@@ -311,14 +294,14 @@ class Co2Repository(
 
         // Clear selection across all rows first so at most one cylinder is ever selected
         val clearCv = ContentValues().apply { put("is_selected", 0) }
-        db.update("cylinder_config", clearCv, null, null)
+        update("cylinder_config", clearCv, null, null)
 
         // 1. Archive & mark outgoing active bottle NEEDS_REFILL
         if (outgoing != null && outgoingProj != null) {
           val elapsedHours = (now - outgoing.setupTimestampMillis) / Co2PhysicsEngine.MILLIS_PER_HOUR
           if (elapsedHours >= 1.0 || outgoingProj.totalConsumedGrams >= 5.0) {
             insertArchiveEntryInternal(
-              db = db,
+              db = this,
               projection = outgoingProj,
               endedAtMillis = now,
               refillCost = outgoing.lastRefillCost,
@@ -332,7 +315,7 @@ class Co2Repository(
               pausedSinceMillis = null
             )
           )
-          db.insertWithOnConflict("cylinder_config", null, configToContentValues(outgoingUpdated), SQLiteDatabase.CONFLICT_REPLACE)
+          insertWithOnConflict("cylinder_config", null, configToContentValues(outgoingUpdated), SQLiteDatabase.CONFLICT_REPLACE)
         }
 
         // 2. Activate spare bottle with current tank BPS/schedule & optional carried calibration
@@ -348,13 +331,10 @@ class Co2Repository(
             carriedGramsPerBubble = carriedCoeff
           )
         )
-        db.insertWithOnConflict("cylinder_config", null, configToContentValues(activatedSpare), SQLiteDatabase.CONFLICT_REPLACE)
-        db.delete("ledger_events", "cylinder_id = ?", arrayOf(activatedSpare.id.toString()))
-        insertSetupEvent(db, activatedSpare, "Swapped spare bottle onto tank (${activatedSpare.initialNetCo2Grams.roundToInt()}g net CO2)")
+        insertWithOnConflict("cylinder_config", null, configToContentValues(activatedSpare), SQLiteDatabase.CONFLICT_REPLACE)
+        delete("ledger_events", "cylinder_id = ?", arrayOf(activatedSpare.id.toString()))
+        insertSetupEvent(this, activatedSpare, "Swapped spare bottle onto tank (${activatedSpare.initialNetCo2Grams.roundToInt()}g net CO2)")
       }
-      db.setTransactionSuccessful()
-    } finally {
-      db.endTransaction()
     }
     refreshProjection()
   }
@@ -369,9 +349,8 @@ class Co2Repository(
   ): CylinderProjection? = withContext(ioDispatcher) {
     val db = dbHelper.writableDatabase
     val now = System.currentTimeMillis()
-    db.beginTransaction()
-    try {
-      val target = getConfigByIdInternal(db, cylinderId)
+    db.transaction {
+      val target = getConfigByIdInternal(this, cylinderId)
       if (target != null) {
         val updatedGross = newFullGrossGrams
           ?.takeIf {
@@ -392,32 +371,25 @@ class Co2Repository(
             lastRefillCost = sanitizedCost
           )
         )
-        db.insertWithOnConflict("cylinder_config", null, configToContentValues(updated), SQLiteDatabase.CONFLICT_REPLACE)
-        db.delete("ledger_events", "cylinder_id = ?", arrayOf(updated.id.toString()))
-        insertSetupEvent(db, updated, "Refilled spare ready (${updated.initialNetCo2Grams.roundToInt()}g net CO2)")
+        insertWithOnConflict("cylinder_config", null, configToContentValues(updated), SQLiteDatabase.CONFLICT_REPLACE)
+        delete("ledger_events", "cylinder_id = ?", arrayOf(updated.id.toString()))
+        insertSetupEvent(this, updated, "Refilled spare ready (${updated.initialNetCo2Grams.roundToInt()}g net CO2)")
       }
-      db.setTransactionSuccessful()
-    } finally {
-      db.endTransaction()
     }
     refreshProjection()
   }
 
   suspend fun deleteCylinder(cylinderId: Long): CylinderProjection? = withContext(ioDispatcher) {
     val db = dbHelper.writableDatabase
-    db.beginTransaction()
-    try {
-      db.delete("ledger_events", "cylinder_id = ?", arrayOf(cylinderId.toString()))
-      db.delete("cylinder_config", "id = ?", arrayOf(cylinderId.toString()))
-      val remaining = getAllConfigsInternal(db)
+    db.transaction {
+      delete("ledger_events", "cylinder_id = ?", arrayOf(cylinderId.toString()))
+      delete("cylinder_config", "id = ?", arrayOf(cylinderId.toString()))
+      val remaining = getAllConfigsInternal(this)
       if (remaining.none { it.isSelected } && remaining.isNotEmpty()) {
         val nextSelected = remaining.firstOrNull { it.bottleStatus == BottleStatus.ACTIVE } ?: remaining.first()
         val cv = ContentValues().apply { put("is_selected", 1) }
-        db.update("cylinder_config", cv, "id = ?", arrayOf(nextSelected.id.toString()))
+        update("cylinder_config", cv, "id = ?", arrayOf(nextSelected.id.toString()))
       }
-      db.setTransactionSuccessful()
-    } finally {
-      db.endTransaction()
     }
     refreshProjection()
   }
@@ -432,34 +404,30 @@ class Co2Repository(
       val db = dbHelper.writableDatabase
       var msg = ""
       var hasConfig = true
-      db.beginTransaction()
-      try {
-        val config = getSelectedConfigInternal(db)
+      db.transaction {
+        val config = getSelectedConfigInternal(this)
         if (config == null) {
           hasConfig = false
           msg = "No cylinder configured"
-          db.setTransactionSuccessful()
         } else if (config.bottleStatus != BottleStatus.ACTIVE) {
           msg = "Only active tank bottles can be paused"
-          db.setTransactionSuccessful()
         } else {
-          val events = getEventsInternal(db, config.id)
+          val events = getEventsInternal(this, config.id)
           val currentProj = Co2PhysicsEngine.evaluateLedger(config, events, nowMillis)
           val pauseStart = config.pausedSinceMillis
 
           if (pauseStart == null) {
             val safePauseTs = max(nowMillis, events.lastOrNull()?.timestampMillis ?: nowMillis)
             val pausedCfg = sanitizeConfig(config.copy(pausedSinceMillis = safePauseTs))
-            db.insertWithOnConflict("cylinder_config", null, configToContentValues(pausedCfg), SQLiteDatabase.CONFLICT_REPLACE)
+            insertWithOnConflict("cylinder_config", null, configToContentValues(pausedCfg), SQLiteDatabase.CONFLICT_REPLACE)
             msg = "CO2 paused — active downtime is being tracked automatically"
-            db.setTransactionSuccessful()
           } else {
             val missedHours = currentProj.pausedMissedSolenoidHours
             val resumedCfg = sanitizeConfig(config.copy(pausedSinceMillis = null))
             val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
             val windowStr = "${timeFmt.format(Date(pauseStart))}–${timeFmt.format(Date(nowMillis))}"
 
-            db.insertWithOnConflict("cylinder_config", null, configToContentValues(resumedCfg), SQLiteDatabase.CONFLICT_REPLACE)
+            insertWithOnConflict("cylinder_config", null, configToContentValues(resumedCfg), SQLiteDatabase.CONFLICT_REPLACE)
             if (missedHours >= 1e-4) {
               val eventTs = max(nowMillis, max(config.setupTimestampMillis, events.lastOrNull()?.timestampMillis ?: nowMillis))
               val preciseHours = (missedHours * 10_000.0).roundToLong() / 10_000.0
@@ -475,18 +443,15 @@ class Co2Repository(
                 put("note", "Live pause ($windowStr)")
                 putNull("drop_checker_status")
               }
-              db.insert("ledger_events", null, cv)
+              insert("ledger_events", null, cv)
             }
             msg = when {
               missedHours >= 0.01 -> String.format(Locale.US, "CO2 resumed — logged %.2f missed active hrs", missedHours)
               missedHours >= 1e-4 -> "CO2 resumed — logged <0.01 missed active hrs"
               else -> "CO2 resumed (solenoid was off-cycle during pause)"
             }
-            db.setTransactionSuccessful()
           }
         }
-      } finally {
-        db.endTransaction()
       }
       val updated = if (hasConfig) refreshProjection() else null
       updated to msg
@@ -501,7 +466,8 @@ class Co2Repository(
     scaleWeightGrams: Double? = null,
     note: String = "",
     timestampMillis: Long = System.currentTimeMillis(),
-    dropCheckerStatus: DropCheckerStatus? = null
+    dropCheckerStatus: DropCheckerStatus? = null,
+    targetCylinderId: Long? = null
   ): CylinderProjection? = withContext(ioDispatcher) {
     val cleanBps = bps.takeIf { it.isFinite() }?.coerceIn(0.0, Co2InputValidator.MAX_BPS) ?: 0.0
     val cleanStartMin = normalizeMinuteOfDay(solenoidStartMinutes)
@@ -530,14 +496,17 @@ class Co2Repository(
       ?: 0.0
 
     val db = dbHelper.writableDatabase
-    db.beginTransaction()
-    try {
-      val config = getSelectedConfigInternal(db)
+    db.transaction {
+      val config = if (targetCylinderId != null) {
+        getConfigByIdInternal(this, targetCylinderId)
+      } else {
+        getSelectedConfigInternal(this)
+      }
       if (config != null) {
         val eventTs = max(timestampMillis, config.setupTimestampMillis)
         val pausedSince = config.pausedSinceMillis
         if (config.bottleStatus == BottleStatus.ACTIVE && pausedSince != null && eventTs > pausedSince) {
-          val existingEvents = getEventsInternal(db, config.id)
+          val existingEvents = getEventsInternal(this, config.id)
           val projAtEvent = Co2PhysicsEngine.evaluateLedger(config, existingEvents, eventTs)
           val missedHours = projAtEvent.pausedMissedSolenoidHours
           if (missedHours >= 1e-4) {
@@ -554,11 +523,11 @@ class Co2Repository(
               put("note", "Paused segment auto-logged before ${eventType.displayTitle}")
               putNull("drop_checker_status")
             }
-            db.insert("ledger_events", null, flushCv)
+            insert("ledger_events", null, flushCv)
             val advancePauseCv = ContentValues().apply {
               put("paused_since_millis", eventTs)
             }
-            db.update("cylinder_config", advancePauseCv, "id = ?", arrayOf(config.id.toString()))
+            update("cylinder_config", advancePauseCv, "id = ?", arrayOf(config.id.toString()))
           }
         }
 
@@ -582,11 +551,8 @@ class Co2Repository(
             putNull("drop_checker_status")
           }
         }
-        db.insert("ledger_events", null, cv)
+        insert("ledger_events", null, cv)
       }
-      db.setTransactionSuccessful()
-    } finally {
-      db.endTransaction()
     }
     refreshProjection()
   }

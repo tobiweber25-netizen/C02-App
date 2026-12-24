@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import com.aquarium.co2tracker.domain.BottleStatus
 import com.aquarium.co2tracker.domain.Co2DisplayFormat
 import com.aquarium.co2tracker.domain.CylinderProjection
@@ -138,7 +139,9 @@ fun BottleFleetSheet(
                 text = item.config.cylinderName,
                 style = AquaTextStyles.bodySm,
                 fontWeight = FontWeight.SemiBold,
-                color = InkPrimary
+                color = InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
               )
               Spacer(modifier = Modifier.height(Spacing.xxs))
               Text(
@@ -228,24 +231,27 @@ fun BottleFleetSheet(
               }
             }
 
+            val hasPrimaryAction = item.config.bottleStatus != BottleStatus.ACTIVE || !isCurrent
             OutlinedButton(
               onClick = { onEditCylinder(item.config.id) },
+              modifier = if (hasPrimaryAction) Modifier else Modifier.weight(1f),
               shape = RoundedCornerShape(Radius.sm),
               contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.xs),
               colors = ButtonDefaults.outlinedButtonColors(contentColor = StarphireCyan),
               border = BorderStroke(StrokeTokens.hairline, StarphireCyan.copy(alpha = AlphaTokens.rimSoft))
             ) {
-              Text("Edit", style = AquaTextStyles.caption)
+              Text("Edit", style = AquaTextStyles.caption, maxLines = 1)
             }
 
             OutlinedButton(
               onClick = { bottleToDelete = item },
+              modifier = if (hasPrimaryAction) Modifier else Modifier.weight(1f),
               shape = RoundedCornerShape(Radius.sm),
               contentPadding = PaddingValues(horizontal = Spacing.md, vertical = Spacing.xs),
               colors = ButtonDefaults.outlinedButtonColors(contentColor = DropCheckerCoral),
               border = BorderStroke(StrokeTokens.hairline, DropCheckerCoral.copy(alpha = AlphaTokens.rimSoft))
             ) {
-              Text("Delete", style = AquaTextStyles.caption)
+              Text("Delete", style = AquaTextStyles.caption, maxLines = 1)
             }
           }
         }

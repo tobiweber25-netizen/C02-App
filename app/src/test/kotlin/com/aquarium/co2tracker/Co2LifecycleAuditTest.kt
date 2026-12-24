@@ -595,13 +595,14 @@ class Co2LifecycleAuditTest {
       solenoidEndMinutes = 23 * 60 + 30
     )
     val eveningProj = Co2PhysicsEngine.evaluateLedger(eveningConfig, emptyList(), epochMillis(2026, 5, 1, 11, 30, jhbZone), jhbZone)
-    val eveningCheckInZdt = Instant.ofEpochMilli(eveningProj.recommendedCheckInTimestampMillis!!).atZone(jhbZone)
+    val eveningCheckInTs = eveningProj.recommendedCheckInTimestampMillis!!
+    val eveningCheckInZdt = Instant.ofEpochMilli(eveningCheckInTs).atZone(jhbZone)
     assertTrue("Evening check-in must defer to waking hour (08:00-20:59), got ${eveningCheckInZdt.hour}", eveningCheckInZdt.hour in 8..20)
     assertTrue(
       "Deferred check-in must be >= minimum bubble time",
       Co2PhysicsEngine.calculateActiveSolenoidHoursBetween(
         epochMillis(2026, 5, 1, 11, 30, jhbZone),
-        eveningProj.recommendedCheckInTimestampMillis!!,
+        eveningCheckInTs,
         11 * 60 + 30,
         23 * 60 + 30,
         jhbZone
@@ -699,7 +700,7 @@ class Co2LifecycleAuditTest {
     )
     val drift = Co2PhysicsEngine.detectHistoricalSealDriftPercent(projTankA, mixedArchiveTankA)
     assertNotNull("Past leak must be ignored so real seal drift is still detected", drift)
-    assertTrue("Expected ~44% drift, got $drift", drift!! in 40..48)
+    assertTrue("Expected ~44% drift, got $drift", drift in 40..48)
   }
 
   @Test

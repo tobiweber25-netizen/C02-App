@@ -1,11 +1,12 @@
 package com.aquarium.co2tracker.ui.components
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.net.toUri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
@@ -18,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -69,11 +71,7 @@ fun SettingsView(
   }
   val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
   val isIgnoringBatteryOptimizations = remember(permissionRefreshTick) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
-    } else {
-      true
-    }
+    powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
   }
   val allDiagnosticsHealthy = notificationsEnabled && canExact && isIgnoringBatteryOptimizations
 
@@ -132,7 +130,10 @@ fun SettingsView(
         Text(
           text = projection?.config?.cylinderName ?: "No Cylinder",
           style = AquaTextStyles.cardTitle,
-          color = InkPrimary
+          color = InkPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f)
         )
         if (onOpenBottleFleet != null && projection != null) {
           TextButton(
@@ -292,7 +293,7 @@ fun SettingsView(
         } else null,
         onFixClick = {
           try {
-            val intent = if (channelMuted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val intent = if (channelMuted) {
               Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                 putExtra(Settings.EXTRA_CHANNEL_ID, Co2AlarmScheduler.CHANNEL_ID)
@@ -306,7 +307,7 @@ fun SettingsView(
           } catch (_: Exception) {
             try {
               val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.parse("package:${context.packageName}")
+                data = "package:${context.packageName}".toUri()
               }
               context.startActivity(fallback)
             } catch (_: Exception) {}
@@ -325,7 +326,7 @@ fun SettingsView(
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try {
               val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                data = Uri.parse("package:${context.packageName}")
+                data = "package:${context.packageName}".toUri()
               }
               context.startActivity(intent)
             } catch (_: Exception) {}
@@ -335,25 +336,26 @@ fun SettingsView(
 
       Spacer(modifier = Modifier.height(Spacing.sm))
 
+      @SuppressLint("BatteryLife")
+      val onAllowBatteryClick = {
+        try {
+          val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = "package:${context.packageName}".toUri()
+          }
+          context.startActivity(intent)
+        } catch (_: Exception) {
+          try {
+            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+          } catch (_: Exception) {}
+        }
+      }
+
       DiagnosticRow(
         title = "Battery",
         badgeLabel = if (isIgnoringBatteryOptimizations) "OK" else "LIMITED",
         isHealthy = isIgnoringBatteryOptimizations,
-        fixLabel = if (!isIgnoringBatteryOptimizations && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) "Allow" else null,
-        onFixClick = {
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try {
-              val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                data = Uri.parse("package:${context.packageName}")
-              }
-              context.startActivity(intent)
-            } catch (_: Exception) {
-              try {
-                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-              } catch (_: Exception) {}
-            }
-          }
-        }
+        fixLabel = if (!isIgnoringBatteryOptimizations) "Allow" else null,
+        onFixClick = onAllowBatteryClick
       )
 
       Spacer(modifier = Modifier.height(Spacing.md))
