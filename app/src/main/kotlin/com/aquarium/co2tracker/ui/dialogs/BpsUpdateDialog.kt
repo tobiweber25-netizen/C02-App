@@ -1,12 +1,6 @@
 package com.aquarium.co2tracker.ui.dialogs
 
 import android.os.SystemClock
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -430,18 +424,50 @@ fun BpsUpdateDialog(
 
 @Composable
 private fun LiveBubbleCounterTube(bps: Double) {
-  val safeBps = bps.coerceIn(0.2, 8.0)
-  val periodMs = (1000.0 / safeBps).toInt().coerceIn(140, 3200)
-  val infinite = rememberInfiniteTransition(label = "miniBubbleCounter")
-  val phase by infinite.animateFloat(
-    initialValue = 0f,
-    targetValue = 1f,
-    animationSpec = infiniteRepeatable(
-      animation = tween(durationMillis = periodMs, easing = LinearEasing),
-      repeatMode = RepeatMode.Restart
-    ),
-    label = "miniBubblePhase"
-  )
+  val latestBps by rememberUpdatedState(bps)
+  val activeBubbles = remember { mutableStateListOf<Float>() }
+
+  // Frame-driven emitter so changing BPS updates bubble speed immediately without restarting or stuttering
+  LaunchedEffect(Unit) {
+    var lastNanos = 0L
+    var emitAccumulator = 1.0
+    val riseSeconds = 0.85
+
+    while (true) {
+      withFrameNanos { now ->
+        val dt = if (lastNanos == 0L) 0.0 else ((now - lastNanos) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+        lastNanos = now
+
+        val step = (dt / riseSeconds).toFloat()
+        var idx = activeBubbles.lastIndex
+        while (idx >= 0) {
+          val next = activeBubbles[idx] + step
+          if (next >= 1f) {
+            activeBubbles.removeAt(idx)
+          } else {
+            activeBubbles[idx] = next
+          }
+          idx--
+        }
+
+        val rate = latestBps.takeIf { it.isFinite() && it > 0.0 }?.coerceIn(0.1, 15.0) ?: 0.0
+        if (rate > 0.0) {
+          emitAccumulator += dt * rate
+          if (emitAccumulator >= 1.0) {
+            val count = emitAccumulator.toInt().coerceAtMost(3)
+            emitAccumulator -= count
+            repeat(count) {
+              if (activeBubbles.size < 24) {
+                activeBubbles.add(0f)
+              }
+            }
+          }
+        } else {
+          emitAccumulator = 1.0
+        }
+      }
+    }
+  }
 
   Canvas(
     modifier = Modifier.size(
@@ -478,12 +504,13 @@ private fun LiveBubbleCounterTube(bps: Double) {
       cap = StrokeCap.Round
     )
 
-    if (bps > 0.0) {
-      listOf(0f, 0.5f).forEach { offset ->
-        val p = (phase + offset) % 1f
-        val y = h * 0.84f - p * (h * 0.64f)
-        val r = w * 0.11f * (0.85f + 0.25f * p)
-        val alpha = (1f - p * 0.7f).coerceIn(0.2f, 0.95f)
+    for (i in 0 until activeBubbles.size) {
+      val p = activeBubbles[i]
+      val y = h * 0.84f - p * (h * 0.64f)
+      val r = w * 0.11f * (0.85f + 0.25f * p)
+      val edgeFade = (p * 6f).coerceIn(0f, 1f) * ((1f - p) * 5f).coerceIn(0f, 1f)
+      val alpha = (0.95f * edgeFade).coerceIn(0f, 0.95f)
+      if (alpha > 0.02f) {
         drawCircle(
           color = PearlEmerald.copy(alpha = alpha * 0.55f),
           radius = r * 1.45f,

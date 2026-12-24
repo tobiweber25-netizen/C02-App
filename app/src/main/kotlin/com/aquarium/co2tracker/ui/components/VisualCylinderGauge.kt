@@ -14,7 +14,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,16 +92,22 @@ fun VisualCylinderGauge(
     9000
   }
 
+  val latestBubbleLoopMs by rememberUpdatedState((cycleDurationMs * 2).toFloat())
+  var bubbleProgress by remember { mutableFloatStateOf(0f) }
+  LaunchedEffect(Unit) {
+    var lastNanos = 0L
+    while (true) {
+      withFrameNanos { now ->
+        if (lastNanos != 0L) {
+          val dtMs = ((now - lastNanos) / 1_000_000.0).coerceIn(0.0, 100.0).toFloat()
+          bubbleProgress = (bubbleProgress + dtMs / latestBubbleLoopMs) % 1f
+        }
+        lastNanos = now
+      }
+    }
+  }
+
   val infiniteTransition = rememberInfiniteTransition(label = "livingVesselAmbient")
-  val bubbleProgress by infiniteTransition.animateFloat(
-    initialValue = 0f,
-    targetValue = 1f,
-    animationSpec = infiniteRepeatable(
-      animation = tween(durationMillis = cycleDurationMs * 2, easing = LinearEasing),
-      repeatMode = RepeatMode.Restart
-    ),
-    label = "pearlingStream"
-  )
   val wavePhase by infiniteTransition.animateFloat(
     initialValue = 0f,
     targetValue = (2.0 * PI).toFloat(),
